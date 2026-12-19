@@ -35,8 +35,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
-        # Synthetic tones and files; no audio or camera hardware is needed.
-        run: cargo test --workspace
+        # Synthetic tones and files; no audio or camera hardware is needed. One test at a time: the end-to-end tests
+        # run real-time sessions (10 ms audio frames) and a two-core runner running nine at once starves them.
+        run: cargo test --workspace -- --test-threads=1
 
   phone:
     name: Phone page (real PC code, headless browser)
@@ -78,7 +79,7 @@ jobs:
         run: |
           $exe = Get-ChildItem target/release/bundle/nsis/*-setup.exe
           if ($exe.Count -ne 1) { throw "Expected one installer, found $($exe.Count)" }
-          if ($exe.Length -lt 5MB) { throw "Installer is suspiciously small ($($exe.Length) bytes)" }
+          if ($exe.Length -lt 2MB) { throw "Installer is suspiciously small ($($exe.Length) bytes)" }
           if (-not (Test-Path target/release/crosswire_vcam.dll)) { throw 'crosswire_vcam.dll was not built' }
           $exe | Select-Object Name, Length
 

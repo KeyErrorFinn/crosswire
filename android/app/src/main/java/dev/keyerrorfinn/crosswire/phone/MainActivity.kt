@@ -1,6 +1,7 @@
 package dev.keyerrorfinn.crosswire.phone
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -21,6 +22,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.webkit.WebViewAssetLoader
@@ -54,6 +57,14 @@ class MainActivity : Activity() {
         root = FrameLayout(this)
         root.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         setContentView(root)
+        // Android 13+ delivers the back gesture to a registered callback and no longer calls onBackPressed().
+        // Created here, inside the version check, so older phones never load a class they don't have.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                OnBackInvokedCallback { goBackInPage() },
+            )
+        }
         applySystemBars()
         // Android 15+ draws apps edge to edge: keep the page clear of the status bar, the navigation bar,
         // camera cut-outs and the keyboard.
@@ -175,10 +186,16 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    @Deprecated("Back goes to the page's own history only")
-    override fun onBackPressed() {
+    /** Back goes to the page's own history first; at the start of it the app moves to the background. */
+    private fun goBackInPage() {
         if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
     }
+
+    // Lint wants AndroidX's dispatcher; the platform callback registered in onCreate already covers Android 13+, and this
+    // override covers the phones below it, so the warning does not apply.
+    @SuppressLint("GestureBackNavigation")
+    @Deprecated("Used below Android 13; newer versions use the callback registered in onCreate")
+    override fun onBackPressed() = goBackInPage()
 
     /** Functions the page can call as `window.Android.*`. */
     inner class Bridge {

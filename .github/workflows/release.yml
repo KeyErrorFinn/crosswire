@@ -45,7 +45,8 @@ jobs:
         run: |
           cargo fmt --all --check
           cargo clippy --workspace --all-targets -- -D warnings
-          cargo test --workspace
+          # One test at a time: the end-to-end tests run real-time sessions (see ci.yml).
+          cargo test --workspace -- --test-threads=1
       - name: Remap source paths in release binaries
         # So the installer, the app and the camera DLL carry no path from the build machine.
         shell: pwsh
