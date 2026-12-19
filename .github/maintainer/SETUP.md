@@ -12,6 +12,11 @@ records what has been enabled and what still needs a person.
   `needs-triage`, `needs-repro`, `question`, `duplicate`, `invalid`, `wontfix`, and `area:` labels for `pairing`,
   `audio`, `video`, `phone`, `installer`, `ui`, `docs`.
 
+Recorded on 2026-12-19: Discussions, topics, labels and the four signing secrets are set. GitHub returned "not found" when
+enabling private vulnerability reporting while the repository is private, so turn it on (Settings, Code security) once it
+is public; `SECURITY.md` depends on it. Branch protection is not set yet. Dependabot opened its first pull requests on
+push; they are ordinary dependency bumps, so check CI on each before merging.
+
 ## Secrets (Settings, Secrets and variables, Actions)
 
 The release workflow signs the Android app with a key held in four repository secrets:
