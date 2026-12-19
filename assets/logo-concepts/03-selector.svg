@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<title>Crosswire — Selector</title>
+<path fill="#842F2A" d="M0 0h512v512H0z"/>
+<g fill="#FFF0D9">
+  <circle cx="154" cy="231" r="17"/>
+  <circle cx="256" cy="150" r="17"/>
+  <circle cx="358" cy="231" r="17"/>
+  <circle cx="256" cy="296" r="73"/>
+  <path d="M239 258l64-61 26 27-63 62z"/>
+</g>
+<path d="M238 315l74-76" stroke="#842F2A" stroke-width="14" stroke-linecap="round"/>
+</svg>

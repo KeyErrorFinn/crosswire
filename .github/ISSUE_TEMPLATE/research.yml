@@ -1,0 +1,29 @@
+name: Research finding
+description: How some hardware, driver, Windows version or network behaves, with evidence
+labels: [research, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Findings are marked **[V]** verified, **[I]** inferred or **[U]** unknown ([why](https://github.com/KeyErrorFinn/crosswire/blob/master/CONTRIBUTING.md#marking-claims)).
+  - type: textarea
+    id: finding
+    attributes:
+      label: What you found
+    validations:
+      required: true
+  - type: dropdown
+    id: mark
+    attributes:
+      label: How sure are you
+      options:
+        - "[V] I checked it directly"
+        - "[I] I worked it out from other evidence"
+        - "[U] A guess or a question"
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How you checked it
+      description: The set-up, the steps, the output. Blur personal details.

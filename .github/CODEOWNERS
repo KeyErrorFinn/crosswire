@@ -1,0 +1,10 @@
+# The maintainer reviews everything; these lines make it explicit for the parts where a mistake costs the most.
+*                              @KeyErrorFinn
+/crates/crosswire-core/        @KeyErrorFinn
+/crates/crosswire-vcam/        @KeyErrorFinn
+/src-tauri/                    @KeyErrorFinn
+/android/                      @KeyErrorFinn
+/.github/                      @KeyErrorFinn
+/docs/RULES.md                 @KeyErrorFinn
+/LICENSE-MIT                   @KeyErrorFinn
+/LICENSE-APACHE                @KeyErrorFinn

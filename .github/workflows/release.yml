@@ -1,0 +1,144 @@
+# Builds the Windows installer and the signed Android APK from a version tag (v0.3.0, ...) and attaches them, with the
+# matching source archive and SHA256SUMS.txt, to a DRAFT GitHub Release that a maintainer checks and publishes. Releases
+# are built here from tagged source only, never uploaded by hand. The draft is created last, by one job, so the two
+# builds never race to create it.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+
+jobs:
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Check tag and package versions
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Expected a version tag, got $tag" }
+          $version = $tag.Substring(1)
+          $tauri = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $packages = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages
+          if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
+          $workspace = ($packages | Where-Object name -eq 'crosswire').version
+          $gradle = (Select-String -Path android/app/build.gradle.kts -Pattern 'versionName = "([^"]+)"').Matches[0].Groups[1].Value
+          if ($tauri -ne $version -or $workspace -ne $version -or $gradle -ne $version) {
+            throw "Tag $tag must match tauri.conf.json ($tauri), Cargo ($workspace) and the Android versionName ($gradle)"
+          }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Checks
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+      - name: Remap source paths in release binaries
+        # So the installer, the app and the camera DLL carry no path from the build machine.
+        shell: pwsh
+        run: |
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+          $flags = @("--remap-path-prefix=$env:GITHUB_WORKSPACE=/source", "--remap-path-prefix=$cargoHome=/cargo")
+          $encoded = $flags -join [char]31
+          "CARGO_ENCODED_RUSTFLAGS=$encoded" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build the installer
+        shell: pwsh
+        run: ./scripts/build-installer.ps1
+      - name: Name the file after the product
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem target/release/bundle/nsis/*-setup.exe
+          if ($exe.Count -ne 1) { throw "Expected one installer, found $($exe.Count)" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item $exe.FullName dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  android:
+    name: Android app (signed)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Check tag and the Android version
+        run: |
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "Expected a version tag, got $tag"; exit 1; }
+          gradle=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/app/build.gradle.kts)
+          [ "v$gradle" = "$tag" ] || { echo "Tag $tag must match the Android versionName ($gradle)"; exit 1; }
+      - name: Build and sign the release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          CROSSWIRE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          CROSSWIRE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          CROSSWIRE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        working-directory: android
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] || { echo "::error::The ANDROID_KEYSTORE_* secrets are not set (docs/workflows/release.md)"; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          export CROSSWIRE_KEYSTORE="$RUNNER_TEMP/release.jks"
+          ./gradlew :app:assembleRelease --no-daemon
+          rm -f "$RUNNER_TEMP/release.jks"
+      - name: Verify the signature and name the file
+        run: |
+          apk=$(ls android/app/build/outputs/apk/release/*.apk)
+          [ "$(echo "$apk" | wc -l)" = 1 ] || { echo "Expected one APK"; exit 1; }
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$apksigner" verify --verbose --print-certs "$apk" | grep -E 'Verifies|v2 scheme|v3 scheme|SHA-256 digest'
+          version="${GITHUB_REF_NAME#v}"
+          mkdir dist
+          cp "$apk" "dist/Crosswire-Phone_${version}.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: dist/*
+          if-no-files-found: error
+
+  draft:
+    name: Draft release
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Source archive, checksums and the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          git archive --format=zip --prefix="crosswire-${version}/" -o "dist/crosswire-${version}-source.zip" "$GITHUB_REF_NAME"
+          (cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          prerelease=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft "${prerelease[@]}" \
+            --title "Crosswire $GITHUB_REF_NAME" \
+            --notes "Placeholder: the maintainer writes the final description after checking these files (docs/workflows/release.md)."

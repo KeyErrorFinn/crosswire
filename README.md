@@ -1,5 +1,335 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<p align="center"><img src="assets/logo.png" width="128" height="128" alt="Crosswire logo: two crossed patch leads in amber on charcoal"></p>
 
-# Multi-PC Communications Streamer
+# Crosswire
+
+[![CI](https://github.com/KeyErrorFinn/crosswire/actions/workflows/ci.yml/badge.svg)](https://github.com/KeyErrorFinn/crosswire/actions/workflows/ci.yml)
+[![Licence: MIT OR Apache-2.0](https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-blue)](#legal)
+[![Latest release](https://img.shields.io/github/v/release/KeyErrorFinn/crosswire?include_prereleases)](https://github.com/KeyErrorFinn/crosswire/releases)
+[![Downloads](https://img.shields.io/github/downloads/KeyErrorFinn/crosswire/total?label=downloads)](https://github.com/KeyErrorFinn/crosswire/releases)
+[![Contributors](https://img.shields.io/github/contributors/KeyErrorFinn/crosswire)](https://github.com/KeyErrorFinn/crosswire/graphs/contributors)
+
+[Contributing](CONTRIBUTING.md) · [Architecture](docs/ARCHITECTURE.md) · [Common contribution guides](docs/workflows/README.md) ·
+[Discussions](https://github.com/KeyErrorFinn/crosswire/discussions)
+
+**Send your headphones' sound, your microphone and your webcam between PCs, VMs and an Android phone on the same
+network.** Crosswire is a Windows app (and a small Android app) that moves the three things you wear or hold at your desk
+to the machine that needs them: the sound of a virtual machine into your real headphones, your real microphone and
+webcam into the virtual machine, or your phone's camera and microphone into your PC. It runs peer to peer on your own
+network. There is no account, no hosted server and nothing goes through the internet.
+
+> **Not affiliated with any other product called "Crosswire", or with Microsoft, Google, VB-Audio, Zoom or the makers of
+> the other tools named here.** Names that live in shared Windows and Android namespaces carry the author's name
+> (`KeyErrorFinn`) so that another program with the same name cannot clash with this one; see
+> [Names that carry the author's name](#names-that-carry-the-authors-name).
+
+**Status: 0.3.0.** Headphones, microphone, webcam, the Android phone and self-healing connections all work between a PC and
+a Hyper-V VM on it. The Windows installer is unsigned. The Android app is signed. It has not been run on a
+physical phone's real camera or Bluetooth headset in a long session, nor on Windows 10; see [Known gaps](#known-gaps).
+Expect rough edges.
+
+## Screenshots
+
+These are captures of the interface running against a simulated session, with invented names and addresses and a
+generated stand-in for the webcam picture. They contain no real computer, address or camera
+([provenance](assets/screenshots/README.md)).
+
+<p>
+  <a href="assets/screenshots/pc-home.png"><img src="assets/screenshots/pc-home.png" width="360" alt="Set-up screen: three presets, per-stream Off, Send and Receive switches, and PCs found on the network"></a>
+  <a href="assets/screenshots/pc-live.png"><img src="assets/screenshots/pc-live.png" width="360" alt="A running session with level meters, bit rates, buffer size and the received webcam"></a>
+</p>
+<p>
+  <a href="assets/screenshots/pc-pairing.png"><img src="assets/screenshots/pc-pairing.png" width="240" alt="Waiting for a PC, with the 6-digit PIN shown"></a>
+  <a href="assets/screenshots/pc-settings.png"><img src="assets/screenshots/pc-settings.png" width="240" alt="Settings: virtual camera, VB-Cable and firewall checks"></a>
+  <a href="assets/screenshots/pc-light.png"><img src="assets/screenshots/pc-light.png" width="240" alt="The light theme"></a>
+</p>
+<p>
+  <a href="assets/screenshots/phone-setup.png"><img src="assets/screenshots/phone-setup.png" width="160" alt="Phone app before connecting: choose microphone, webcam or headphones"></a>
+  <a href="assets/screenshots/phone-live.png"><img src="assets/screenshots/phone-live.png" width="160" alt="Phone app while connected, with mute, flip camera and torch"></a>
+</p>
+
+## What it does
+
+A session carries any mix of three **streams** over one pairing. For each one, one side *sends* and the other *plays*:
+
+| Stream | Typical main PC (real headphones and mic) | Typical VM |
+|---|---|---|
+| **Sound** (headphones) | **receive**: play on the headphones | **send**: the VM's system sound (WASAPI loopback, no driver) |
+| **Microphone** | **send** the real microphone | **receive**: play into a virtual cable such as VB-Cable's "CABLE Input" |
+| **Webcam** | **send** (Media Foundation capture, H.264) | **receive**: shown in the app and as the Windows camera **"Crosswire Camera"** |
+
+Apps in the VM then pick **"CABLE Output"** as their microphone and **"Crosswire Camera"** as their camera. VB-Cable is
+bring-your-own ([vb-audio.com/Cable](https://vb-audio.com/Cable/)); the app preselects "CABLE Input" for a received
+microphone when it finds it. Either side can start the connection, and the interface has one-click **Main PC**,
+**VM or remote PC** and **Phone** set-ups.
+
+- **Pairing by 6-digit PIN.** The PC that waits shows the PIN; the other types it (or picks the PC from the list of
+  nearby PCs). Five wrong PINs lock the listener out. See [Safety and privacy](#safety-and-privacy).
+- **Connections heal themselves.** If the network drops or a PC sleeps, the waiting side keeps its PIN open and the
+  connecting side redials by itself (for about two minutes). Stop, from either side, ends the session for good. Unplugged
+  audio devices are retried every second (silence is sent meanwhile) and the app follows Windows' default device.
+- **Always-on pairing.** "Keep the same PIN" and "Keep the same phone code", plus a one-click **Reconnect** to the last
+  PC. Start with Windows into the notification area and automatically wait for a PC, reconnect to the last one or wait
+  for the phone. Closing the window keeps streaming in the tray (Open / Stop streaming / Quit).
+- **Mute without stopping.** Each running stream has a mute button. A muted sound or microphone sends silence, a muted
+  webcam sends black, and received sound is silenced locally. The stream and its clock keep running, so unmuting is
+  instant.
+- **Live numbers.** Level meters, bit rate, buffer size and delay per stream, connection quality, a timer and the
+  received webcam. An activity drawer and toasts replace the raw log. Light, dark or system theme.
+- **Low delay.** Opus in 10 ms frames, a small adaptive playout buffer (30 ms target) with gentle resampling for clock
+  drift, and Opus packet-loss concealment.
+- **Finds PCs by itself** with mDNS (`_crosswire._tcp`); typing an address is the fallback (needed behind NAT).
+- **Checks its own set-up.** The settings drawer checks the virtual camera, VB-Cable and the firewall rule, and offers
+  "Fix firewall now" with one Windows permission prompt.
+
+### The phone
+
+Use an Android phone as a **microphone**, **webcam** or **headphones** for a PC (or a VM on it). On the PC press "Show QR
+code for my phone" (the Phone set-up plays the phone's microphone and webcam on the PC and sends the PC's sound to the
+phone), then open **Crosswire** on the phone and scan the code (or type the address and the 16-character pairing code).
+The phone then shows up on the PC as a normal virtual microphone (through VB-Cable) and as the "Crosswire Camera".
+
+- Big role tiles (microphone, webcam, headphones), front or back camera, 720p or 1080p, one-tap reconnect to the last PC,
+  and a live screen with mute, camera off, flip camera, torch and PC-sound mute. A sound visualiser shows when there is no
+  camera. Hold the phone sideways for a widescreen picture.
+- A foreground service keeps the microphone and PC sound running with the screen off. **Android pauses a WebView's
+  camera when the app is in the background**, so for the webcam keep the app open (the screen stays on).
+- The app is a thin Kotlin shell around the page in `phone-web/`. The page does the pairing and uses the phone's own
+  WebRTC engine (`getUserMedia` and `RTCPeerConnection`: Opus, H.264), so there is no native media code.
+
+### The virtual camera (Windows 11)
+
+`crates/crosswire-vcam` is a small COM DLL that Windows' Frame Server loads as a camera source (`MFCreateVirtualCamera`).
+While a webcam stream is being received, the app registers the camera **"Crosswire Camera"** and feeds it decoded frames
+through shared memory; Teams, Zoom, Chrome, OBS and the rest see an ordinary 1280×720 camera. The installer registers
+it. Without the installer you can do it by hand on the PC that *receives* the webcam, as administrator:
+`.\scripts\install-vcam.ps1 -Source .\target\release\crosswire_vcam.dll` (`uninstall-vcam.ps1` removes it).
+
+## Requirements
+
+- **PC app:** Windows 11 (x64) with the WebView2 runtime (it ships with Windows 11). The virtual camera needs Windows 11;
+  sound and microphone work wherever WASAPI does.
+- **Phone app:** Android 8 or newer.
+- **For a virtual microphone in a VM:** a virtual audio cable such as [VB-Cable](https://vb-audio.com/Cable/) (install it
+  yourself; it is not bundled).
+- **A network that lets devices talk to each other.** Wi-Fi "client isolation" or guest networks block it. Hyper-V's
+  *Default Switch* is NAT: the host can reach the VM, other PCs cannot, and mDNS usually doesn't cross, so type the
+  host's address in the VM (the VM dials out, which works through NAT) or use an External switch.
+- **To build:** [Rust](https://rustup.rs) (MSVC toolchain), the Visual Studio 2022 Build Tools (C++ and CMake), Node.js
+  (for the Tauri CLI); for the phone app, the Android SDK and a JDK 17.
+
+## Install
+
+Installers are published under [Releases](https://github.com/KeyErrorFinn/crosswire/releases).
+
+**Windows:** run `Crosswire_<version>_x64-setup.exe`. It is a normal per-machine installer and asks for administrator
+permission once. It installs the app with a Start-menu shortcut and an uninstaller, registers the virtual camera, and adds
+a Windows Firewall rule for the app that allows the local subnet only, on any network profile (Hyper-V's Default Switch
+counts as Public). The uninstaller removes all of it. Installing over an earlier version, or over "Multi-PC Streamer" or
+"Patchbay", updates it in place and keeps your settings. The installer is unsigned, so Windows SmartScreen may ask you to
+confirm: choose **More info**, then **Run anyway**.
+
+**Android:** download `Crosswire-Phone_<version>.apk`, allow your browser or file manager to install apps from this
+source, and open it. The app is signed with the project's key, so later versions install over it. You can also build it
+yourself (below) and `adb install -r` it.
+
+The listening side needs the firewall to let other PCs in (TCP 47800 for pairing, TCP 47801 for the phone, plus dynamic UDP
+ports for media). The installer creates that rule, and the app checks for itself: if the rule is missing or too narrow
+(for example only Private networks, while Hyper-V's switch is "Public"), pressing "Show PIN & wait" adds it after one Windows
+permission prompt.
+
+## Build and run
+
+```powershell
+git clone https://github.com/KeyErrorFinn/crosswire.git
+cd crosswire
+
+cargo run -p crosswire                 # the PC app
+cargo test --workspace                 # unit and end-to-end tests with synthetic tones; no hardware needed
+.\scripts\build-installer.ps1          # -> target\release\bundle\nsis\Crosswire_<version>_x64-setup.exe
+.\scripts\build-android.ps1            # -> android\app\build\outputs\apk\debug\app-debug.apk
+```
+
+`opus` builds libopus with CMake, so `cmake` must be on `PATH`. The Visual Studio Build Tools ship one but don't put it
+there; if the build can't find it, copy [`docs/cargo-config.example.toml`](docs/cargo-config.example.toml) to
+`.cargo/config.toml` and adjust the path.
+
+A headless client for testing on a VM or a second PC:
+
+```powershell
+# on the host (plays the VM's sound, sends its own microphone)
+cargo run -p crosswire-core --example cli -- listen --system play --mic send
+# on the VM (use the address and PIN printed above): sends its sound, plays the mic into the virtual cable
+cargo run -p crosswire-core --example cli -- connect --system send --mic play --addr 192.168.0.10:47800 --pin 123456
+# webcam: --camera send (add --camera-size 1280x720 --camera-fps 30 --camera-kbps 3000) or --camera play
+# `cli devices` lists output, input and camera ids (--system-device / --mic-device / --camera-device);
+# --system-tone / --mic-tone and --system-wav / --mic-wav give silent, hardware-free tests.
+```
+
+To push a fresh build into a Hyper-V test VM (administrator Windows PowerShell, Windows PowerShell 5.1 compatible):
+`.\scripts\deploy-vm.ps1 -VMName <name>` builds the installer and copies it to `C:\crosswire\Crosswire-setup.exe` in
+the VM. Without `-VMName` it uses `$env:CROSSWIRE_VM`, or the only running VM. `-SkipBuild` reuses the last build. Close the
+app inside the VM first, otherwise the copy can't overwrite the running exe.
+
+## Safety and privacy
+
+- **Local only.** There is no server, account, relay, STUN or TURN. Sessions use host candidates on the local network
+  only. No telemetry, analytics or update ping; the app makes no call to the internet.
+- **Nothing before pairing.** PC to PC: a symmetric SPAKE2 exchange keyed by the PIN, then every control message is
+  protected with ChaCha20-Poly1305; the WebRTC offer and answer travel inside it, so the DTLS fingerprints are
+  authenticated by the PIN. Five wrong PINs lock the listener out. Phone: every message on the pairing WebSocket carries
+  an HMAC-SHA256 over direction, nonce, sequence number and body, keyed with the random 80-bit pairing code from the QR
+  code, which also covers the DTLS fingerprints. Media is DTLS-SRTP.
+- **A narrow firewall rule.** The installer's rule is for this program only, from the local subnet only.
+- **A narrow camera.** The virtual camera's shared-memory section lets any signed-in user write pictures into it and
+  nothing else.
+- **No private data in the repository.** Signing keys live outside it; builds are made by CI with source paths remapped,
+  so the installer carries no path from the build machine; `scripts/check-rules.py` checks every change.
+
+Report a security problem privately: see [SECURITY.md](SECURITY.md).
+
+## Names that carry the author's name
+
+Names that live in shared Windows or Android namespaces carry `KeyErrorFinn`, so another program that is also called
+"Crosswire" cannot clash with this one:
+
+| What | ID |
+|---|---|
+| PC app identifier (settings folder `%LOCALAPPDATA%\dev.keyerrorfinn.crosswire`) | `dev.keyerrorfinn.crosswire` |
+| Android package | `dev.keyerrorfinn.crosswire.phone` |
+| Installer publisher / registry key | `KeyErrorFinn` / `HKLM\Software\KeyErrorFinn\Crosswire` |
+| Firewall rule | `KeyErrorFinn Crosswire` |
+| Start-with-Windows value | `KeyErrorFinn Crosswire` |
+| Log folder, shared-memory section | `%ProgramData%\KeyErrorFinn\Crosswire`, `Global\KeyErrorFinn.CrosswireVCam` |
+
+The pairing link (`crosswire://`), the LAN discovery type (`_crosswire._tcp`) and the camera's COM class are protocol names
+or GUIDs, not product names, and stay as they are. If the virtual camera misbehaves, the DLL logs to
+`C:\ProgramData\KeyErrorFinn\Crosswire\vcam.log`.
+
+## Repository layout
+
+```
+crates/crosswire-core/   All logic: audio (WASAPI), codec (Opus), jitter (playout buffer), wire (pairing and encrypted control
+                         channel), phone (phone pairing), transport (str0m), discovery (mDNS), camera and video, firewall, vcam, session
+crates/crosswire-vcam/   The virtual camera COM DLL
+src-tauri/               Tauri 2 app: a thin command layer over crosswire-core, tray, installer config and NSIS hooks
+ui/                      PC interface: plain HTML, CSS and JS, no build step, free to restyle
+phone-web/               The phone page, bundled into the Android app
+android/                 Android app (Kotlin shell: permissions, QR scanner, foreground service)
+scripts/                 Installer and APK builds, VM deploy, phone tests, release notes, charts, repository rules
+docs/                    Rules, do's and don'ts, architecture, research and plan, workflow guides, release validations
+```
+
+The interface talks to Rust through a small set of commands and two events; see
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Research and the phased plan: [`docs/RESEARCH_AND_PLAN.md`](docs/RESEARCH_AND_PLAN.md).
+
+### Tests
+
+`cargo test --workspace` runs the unit tests and the end-to-end sessions (synthetic tone, silence, a test card) with no
+hardware. The phone page is tested in a real browser against the real PC code: `scripts/test-phone-page.mjs`, and
+`scripts/test-phone-stress.mjs` (repeated connect and stop against one listener, which is part of CI), and in the Android
+emulator with `scripts/test-android-emulator.mjs`. Hardware probes are in `crates/crosswire-core/examples/`.
+
+## Known gaps
+
+Honesty about what hasn't been confirmed is part of this project. Open items:
+
+- **A physical phone.** The phone page was tested in Edge with fake devices and in the Android emulator (pairing,
+  microphone, camera, PC sound, foreground service) against the real PC code. A real camera, a Bluetooth headset and
+  Wi-Fi power saving on a physical phone have not been tested.
+- **Windows 10.** The virtual camera needs Windows 11 (`MFCreateVirtualCamera`). Windows 10 has not been tried.
+- **Audio and video sync.** Streams are played with low delay each on its own clock; there is no lip-sync correction yet.
+- **The background camera on Android.** Android pauses a WebView's camera when the app is in the background, so the
+  webcam needs the app open.
+- **Code signing.** The Windows installer is unsigned (SmartScreen will ask).
+- **A virtual microphone.** Crosswire plays a received microphone into a virtual audio device; it doesn't ship its own
+  driver, so VB-Cable (or similar) is needed.
+- **Networks.** Client isolation and guest Wi-Fi block peer-to-peer traffic; NAT hides PCs from each other (see
+  [Requirements](#requirements)). Nothing is relayed.
+
+## Similar software
+
+Nothing found does all of this in one app, which is the gap Crosswire fills: headphones **and** microphone **and** webcam,
+between PCs and VMs **and** a phone, peer to peer on your own network, with no account and no cloud. What exists today, by
+job:
+
+| Job | Existing tools | How they differ |
+|---|---|---|
+| Phone as webcam | Windows 11 "Link to Windows" connected camera, DroidCam, Iriun, Camo | Phone to PC only, one camera each; none moves a PC's webcam to a VM |
+| Phone as microphone, PC sound to phone | WO Mic, AudioRelay, SoundWire | Audio only; AudioRelay is freemium, SoundWire is proprietary |
+| PC sound to another PC | Scream, VB-Audio VBAN and Voicemeeter, SonoBus, Snapcast | Sound only, one direction or music-oriented; no mic or camera |
+| Mic or camera into a VM or remote session | Hyper-V Enhanced Session (RDP), Parsec mic passthrough, Citrix/RDP redirection, VirtualHere | Tied to the remote-desktop product; Enhanced Session often fails for webcams and is Windows-guest only |
+| Video over the network as a camera | NDI Tools "Webcam Input" | Needs an NDI source on the sender; audio and camera are separate set-ups |
+
+Where Crosswire is deliberately different: one pairing carries any mix of the three streams, each side can send or play per
+stream, the phone needs no PC-side driver, and the virtual camera is set up by the installer. Where others are better:
+DroidCam and Camo for phone camera quality and 1080p+ options, Scream for multicast to many receivers, NDI for production
+video, Parsec for full remote play.
+
+## Help wanted
+
+Start with [good first issues](https://github.com/KeyErrorFinn/crosswire/labels/good%20first%20issue),
+[help wanted](https://github.com/KeyErrorFinn/crosswire/labels/help%20wanted), or
+[research findings](https://github.com/KeyErrorFinn/crosswire/labels/research). Questions and ideas go in
+[Discussions](https://github.com/KeyErrorFinn/crosswire/discussions).
+
+The most useful things are the ones that need hardware or set-ups the maintainer doesn't have:
+
+- Run it on **Windows 10** and say what works.
+- Try the phone app on a **physical phone** with a real camera and Bluetooth headset, and report delay and drops.
+- Try it with other **virtual audio cables** and other **hypervisors** (VMware, VirtualBox, Parallels) or remote-desktop
+  products, and say how pairing and discovery behave.
+- Measure **end-to-end delay** on your network and share the numbers with your set-up.
+
+## Contributing
+
+Small fixes, original art and documented research are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md), the
+[project rules](docs/RULES.md) and [do's and don'ts](docs/DOS-AND-DONTS.md) before starting. The
+[workflow guides](docs/workflows/README.md) cover stream settings, the phone page, installer names, screen fixes and
+releases. For larger features, redesigns or platform ports, open an issue to agree on scope before building them, then
+contribute through focused pull requests. Working with a coding agent? See [AGENTS.md](AGENTS.md).
+
+Maintainers: [repository activation and release checklist](.github/maintainer/SETUP.md) and
+[review policy](.github/maintainer/MAINTAINER.md).
+
+## Contributors
+
+Thank you to everyone who has contributed to Crosswire.
+
+[![Contributors](https://contrib.rocks/image?repo=KeyErrorFinn/crosswire)](https://github.com/KeyErrorFinn/crosswire/graphs/contributors)
+
+The pictures above and the badges at the top (total release downloads, contributor count) update by themselves and are
+drawn by third-party services ([contrib.rocks](https://contrib.rocks), [shields.io](https://shields.io)), so viewing this
+page contacts them; the app itself never does. The download count includes every file attached to a release (installers,
+the APK, checksums and source archives). Descriptions, research and testing count as contributions too; if you helped
+without a commit, open an issue or discussion and we'll credit you in the changelog.
+
+## Stars and downloads
+
+<p>
+<a href="https://github.com/KeyErrorFinn/crosswire/stargazers">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/KeyErrorFinn/crosswire/metrics/stars-dark.svg">
+    <img src="https://raw.githubusercontent.com/KeyErrorFinn/crosswire/metrics/stars.svg" width="400" alt="Star history chart">
+  </picture>
+</a>
+<a href="https://github.com/KeyErrorFinn/crosswire/releases">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/KeyErrorFinn/crosswire/metrics/downloads-dark.svg">
+    <img src="https://raw.githubusercontent.com/KeyErrorFinn/crosswire/metrics/downloads.svg" width="400" alt="Download history chart">
+  </picture>
+</a>
+</p>
+
+This repository draws these charts itself ([the workflow](.github/workflows/charts.yml)): a new star or release redraws
+them, and downloads are read every hour. Downloads count installers and packages only. GitHub keeps no history of them, so
+the download line starts when the first release is published. The charts and badges need the repository to be public; while
+it is private they show as broken images.
+
+## Legal
+
+Crosswire is licensed under either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your
+option. It is not affiliated with Microsoft, Google, VB-Audio or the makers of the other tools named here. See
+[third-party notices](THIRD_PARTY_NOTICES.md) and the [list of Rust crates and their licences](docs/THIRD_PARTY_LICENSES.md).
+Nothing here is legal advice.
 
 Created in [T3 Code](https://t3.codes).

@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Crosswire</string>
+    <string name="notification_channel">Streaming to your PC</string>
+    <string name="notification_title">Crosswire is streaming</string>
+    <string name="notification_text">Tap to open Crosswire</string>
+</resources>

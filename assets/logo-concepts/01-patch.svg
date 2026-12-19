@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<title>Crosswire — Patch</title>
+<path fill="#222624" d="M0 0h512v512H0z"/>
+<g transform="translate(256 256) scale(.9) translate(-256 -256)">
+  <g fill="none" stroke="#F0B34D" stroke-width="27">
+    <path d="M165 347l61-61m60-60 61-61M165 165l182 182"/>
+  </g>
+  <g fill="#F0B34D">
+    <path d="M119 152l33-33 49 49-33 33z"/>
+    <path d="M360 119l33 33-49 49-33-33z"/>
+    <path d="M393 360l-33 33-49-49 33-33z"/>
+    <path d="M152 393l-33-33 49-49 33 33z"/>
+  </g>
+</g>
+</svg>

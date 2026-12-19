@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#171614">
+  <title>Crosswire</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
+    <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="m2 2 20 20"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><path d="M12 19v3"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><path d="m16 13 5.22 3.48a.5.5 0 0 0 .78-.42V7.87a.5.5 0 0 0-.75-.43L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></symbol>
+    <symbol id="i-video-off" viewBox="0 0 24 24"><path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5.25-3.06a.5.5 0 0 1 .75.43v8.2"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><path d="m2 2 20 20"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.41 7.59A1.4 1.4 0 0 1 5.42 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.42a1.4 1.4 0 0 1 1 .41l3.38 3.39a.7.7 0 0 0 1.2-.5z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.36 18.36a9 9 0 0 0 0-12.73"/></symbol>
+    <symbol id="i-volume-off" viewBox="0 0 24 24"><path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.41 7.59A1.4 1.4 0 0 1 5.42 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.42a1.4 1.4 0 0 1 1 .41l3.38 3.39a.7.7 0 0 0 1.2-.5z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/></symbol>
+    <symbol id="i-flip" viewBox="0 0 24 24"><path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/><path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/><circle cx="12" cy="12" r="3"/><path d="m18 22-3-3 3-3"/><path d="m6 2 3 3-3 3"/></symbol>
+    <symbol id="i-torch" viewBox="0 0 24 24"><path d="M18 6c0 2-2 2-2 4v10a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V10c0-2-2-2-2-4V2h12z"/><path d="M6 6h12"/><path d="M12 12v.01"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></symbol>
+    <symbol id="i-qr" viewBox="0 0 24 24"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  </svg>
+
+  <main class="app">
+    <header class="top">
+      <svg class="logo" viewBox="0 0 512 512" aria-hidden="true">
+        <rect width="512" height="512" rx="72" fill="#222624"/>
+        <g transform="translate(256 256) scale(.9) translate(-256 -256)">
+          <path fill="none" stroke="#F0B34D" stroke-width="27" d="M165 347l61-61m60-60 61-61M165 165l182 182"/>
+          <path fill="#F0B34D" d="M119 152l33-33 49 49-33 33zM360 119l33 33-49 49-33-33zM393 360l-33 33-49-49 33-33zM152 393l-33-33 49-49 33 33z"/>
+        </g>
+      </svg>
+      <span class="brand">Crosswire</span>
+      <span class="chip" id="topChip" hidden></span>
+    </header>
+
+    <!-- Choose and connect -->
+    <section id="setupView">
+      <h1 class="title">Use this phone as</h1>
+      <div class="roles">
+        <label class="role">
+          <input type="checkbox" id="micSend" checked>
+          <svg class="i role-icon"><use href="#i-mic"/></svg>
+          <span class="role-text"><strong>Microphone</strong><small>The PC hears this phone</small></span>
+          <span class="tick"><svg class="i"><use href="#i-check"/></svg></span>
+        </label>
+        <label class="role">
+          <input type="checkbox" id="camSend">
+          <svg class="i role-icon"><use href="#i-video"/></svg>
+          <span class="role-text"><strong>Webcam</strong><small>The PC sees this camera</small></span>
+          <span class="tick"><svg class="i"><use href="#i-check"/></svg></span>
+        </label>
+        <div class="cam-opts" id="camField" hidden>
+          <div class="seg" id="facingSeg"><button data-v="user" class="on">Front</button><button data-v="environment">Back</button></div>
+          <div class="seg" id="qualitySeg"><button data-v="720" class="on">720p</button><button data-v="1080">1080p</button></div>
+          <input type="hidden" id="facing" value="user">
+        </div>
+        <p class="hint" id="camHint" hidden>Hold the phone sideways for a widescreen picture, and keep Crosswire open: Android pauses the camera in the background (sound keeps working).</p>
+        <label class="role">
+          <input type="checkbox" id="hear">
+          <svg class="i role-icon"><use href="#i-headphones"/></svg>
+          <span class="role-text"><strong>Headphones</strong><small>Play the PC's sound on this phone</small></span>
+          <span class="tick"><svg class="i"><use href="#i-check"/></svg></span>
+        </label>
+      </div>
+
+      <div class="connect">
+        <div class="saved" id="saved" hidden>
+                    <span class="saved-text"><small>Last connected</small><strong id="savedName"></strong></span>
+          <button class="icon-btn" id="forgetBtn" aria-label="Forget this PC"><svg class="i"><use href="#i-x"/></svg></button>
+        </div>
+        <button id="reconnectBtn" class="btn primary big" hidden><svg class="i"><use href="#i-refresh"/></svg>Reconnect</button>
+        <button id="scanBtn" class="btn primary big" hidden><svg class="i"><use href="#i-qr"/></svg>Scan QR code</button>
+
+        <details id="manual">
+          <summary><span id="manualHint">Type the code instead</span><svg class="i chev"><use href="#i-chevron"/></svg></summary>
+          <label class="field"><span>PC address</span><input id="host" placeholder="192.168.1.20" autocomplete="off" inputmode="decimal"></label>
+          <label class="field"><span>Pairing code</span><input id="code" placeholder="ABCD-EFGH-IJKL-MNOP" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+          <button id="connectBtn" class="btn primary big">Connect</button>
+        </details>
+      </div>
+      <p class="foot">On the PC, open Crosswire, go to <strong>Phone</strong> and press <strong>Show QR code</strong>. The phone and the PC must be on the same Wi-Fi.</p>
+    </section>
+
+    <!-- Live -->
+    <section id="status" hidden>
+      <div class="stage" id="stage">
+        <video id="selfView" muted playsinline hidden></video>
+        <canvas id="viz" width="600" height="600"></canvas>
+        <div class="stage-top"><span class="live-dot" id="liveDot"></span><span id="liveTime">--:--</span></div>
+        <div class="stage-off" id="camOff" hidden><svg class="i"><use href="#i-video-off"/></svg>Camera paused</div>
+      </div>
+      <div class="live-head">
+        <div id="state" class="state">Idle</div>
+        <div id="detail" class="detail"></div>
+      </div>
+      <div class="controls">
+        <button class="ctl" id="micBtn" hidden><span class="ctl-ico"><svg class="i"><use href="#i-mic"/></svg></span><span>Mute</span></button>
+        <button class="ctl" id="camBtn" hidden><span class="ctl-ico"><svg class="i"><use href="#i-video"/></svg></span><span>Camera</span></button>
+        <button class="ctl" id="flipBtn" hidden><span class="ctl-ico"><svg class="i"><use href="#i-flip"/></svg></span><span>Flip</span></button>
+        <button class="ctl" id="torchBtn" hidden><span class="ctl-ico"><svg class="i"><use href="#i-torch"/></svg></span><span>Light</span></button>
+        <button class="ctl" id="soundBtn" hidden><span class="ctl-ico"><svg class="i"><use href="#i-volume"/></svg></span><span>Sound</span></button>
+        <button class="ctl end" id="stopBtn"><span class="ctl-ico"><svg class="i"><use href="#i-power"/></svg></span><span>Stop</span></button>
+      </div>
+      <dl id="stats" class="stats"></dl>
+    </section>
+
+    <details class="activity" id="activity">
+      <summary>Activity<span class="dot" id="activityDot" hidden></span><svg class="i chev"><use href="#i-chevron"/></svg></summary>
+      <section id="log" class="log" aria-live="polite"></section>
+    </details>
+    <div class="toast" id="toast" hidden></div>
+    <audio id="remoteAudio" autoplay playsinline></audio>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

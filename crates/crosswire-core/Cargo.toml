@@ -1,0 +1,40 @@
+[package]
+name = "crosswire-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "crosswire_core"
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+chacha20poly1305 = "0.11.0"
+futures-util = "0.3.34"
+hmac = "0.13.0"
+if-addrs = "0.16.0"
+jpeg-encoder = "0.7.1"
+mdns-sd = "0.23.1"
+openh264 = "0.9.10"
+opus = "0.4.0"
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+rand = "0.10.5"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+spake2 = "0.4.0"
+str0m = { version = "0.26.0", default-features = false, features = ["wincrypto"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "sync", "time", "macros", "io-util"] }
+tokio-tungstenite = "0.30.0"
+tracing = "0.1.45"
+wasapi = "0.28.0"
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Media_MediaFoundation", "Win32_Media_KernelStreaming", "Win32_System_Registry", "Win32_NetworkManagement_WindowsFirewall", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Variant"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["signal"] }
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+
+
+

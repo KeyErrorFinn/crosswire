@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<title>Crosswire — Splice</title>
+<path fill="#D5D0C4" d="M0 0h512v512H0z"/>
+<g fill="#38312A">
+  <path d="M125 215h55v-47h101v48h-57v49h-55v48h-44z"/>
+  <path d="M125 215h55v-47h101v48h-57v49h-55v48h-44z" transform="rotate(180 256 256)"/>
+</g>
+</svg>

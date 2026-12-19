@@ -1,0 +1,53 @@
+# Redraws the README's star and download history charts (scripts/charts/draw.py) and keeps them, with the history
+# behind them, on the `metrics` branch, so master gets no commits from it. A new star or release redraws at once;
+# downloads send no event, so they are read every hour. GitHub may run scheduled jobs late.
+name: Charts
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  watch:
+    types: [started]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: charts
+
+jobs:
+  draw:
+    name: Draw the charts
+    # Forks keep their own history only if they ask for it.
+    if: github.repository == 'KeyErrorFinn/crosswire'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Always the current script, including when a release's tag starts the run.
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Draw, and push if anything changed
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/metrics"
+          found=0
+          git ls-remote --exit-code --heads origin metrics >/dev/null || found=$?
+          case "$found" in
+            0) git fetch --depth=1 origin metrics && git worktree add --detach "$out" FETCH_HEAD ;;
+            # No branch yet: start one with no history of the code.
+            2) git worktree add --orphan -b metrics "$out" ;;
+            # Anything else is a failure to ask, and starting over would throw the download history away.
+            *) exit "$found" ;;
+          esac
+          python3 scripts/charts/draw.py "$out"
+          git -C "$out" add -A
+          if git -C "$out" diff --cached --quiet; then exit 0; fi
+          git -C "$out" -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "Update the README charts"
+          git push origin "$(git -C "$out" rev-parse HEAD):refs/heads/metrics"

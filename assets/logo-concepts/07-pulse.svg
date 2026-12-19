@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<title>Crosswire — Pulse</title>
+<path fill="#E2AD8F" d="M0 0h512v512H0z"/>
+<path d="M112 256h55v-69h61v138h61v-69h111" fill="none" stroke="#352827" stroke-width="34" stroke-linejoin="miter"/>
+<path d="M354 204v-24m0 152v-24" stroke="#352827" stroke-width="16"/>
+</svg>

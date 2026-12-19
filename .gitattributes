@@ -1,0 +1,10 @@
+* text=auto eol=lf
+*.ps1 text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.ico binary
+*.icns binary
+*.jar binary
+# Not part of the source archive attached to a release.
+/.github/maintainer/ export-ignore

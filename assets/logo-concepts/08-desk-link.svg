@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<title>Crosswire — Desk Link</title>
+<path fill="#30343A" d="M0 0h512v512H0z"/>
+<g transform="translate(256 256) scale(.865) translate(-256 -256)">
+  <g fill="#C5D9E7">
+    <path d="M124 158h222a13 13 0 0 1 13 13v51h-32v-32H143v113h118v32h-32v20h37v25H159v-25h38v-20h-73a13 13 0 0 1-13-13V171a13 13 0 0 1 13-13z"/>
+    <rect x="283" y="230" width="111" height="151" rx="18"/>
+  </g>
+  <g fill="#30343A">
+    <rect x="305" y="252" width="67" height="89" rx="4"/>
+    <path d="M323 352h31v11h-31z"/>
+  </g>
+</g>
+</svg>

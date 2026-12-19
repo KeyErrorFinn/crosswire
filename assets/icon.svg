@@ -1,4 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#db2777"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="26" font-weight="600" fill="#ffffff">MP</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Crosswire</title>
+  <!-- "Patch": two patch leads crossed into an X. Charcoal #222624, amber #F0B34D.
+       App/installer icon; assets/logo-concepts/01-patch.svg is the square (full-bleed) original. -->
+  <rect width="512" height="512" rx="56" fill="#222624"/>
+  <g transform="translate(256 256) scale(.9) translate(-256 -256)">
+    <path fill="none" stroke="#F0B34D" stroke-width="27" d="M165 347l61-61m60-60 61-61M165 165l182 182"/>
+    <path fill="#F0B34D" d="M119 152l33-33 49 49-33 33zM360 119l33 33-49 49-33-33zM393 360l-33 33-49-49 33-33zM152 393l-33-33 49-49 33 33z"/>
+  </g>
 </svg>

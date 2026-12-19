@@ -1,0 +1,28 @@
+[package]
+name = "crosswire-vcam"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Windows 11 virtual camera media source (COM DLL loaded by the Frame Server). Receives NV12 frames through shared memory."
+
+[lib]
+name = "crosswire_vcam"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+windows-core = "0.62.2"
+windows = { version = "0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Media_MediaFoundation",
+  "Win32_Media_KernelStreaming",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_IO",
+  "Win32_System_Memory",
+  "Win32_System_Variant",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_Threading",
+] }

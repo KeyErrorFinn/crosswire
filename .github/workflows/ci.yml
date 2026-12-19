@@ -1,0 +1,110 @@
+# Checks every pull request and every push to master: Rust formatting, lints and tests; the phone page against the real
+# PC code in a headless browser; the Android app; the installer's pieces; and the repository rules that a machine can
+# check (docs/RULES.md).
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The bundled libopus is built with CMake; newer CMake releases refuse the project's old minimum version otherwise.
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, tests)
+    # Windows only: the app talks to WASAPI, Media Foundation and the Windows Firewall.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Formatting
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        # Synthetic tones and files; no audio or camera hardware is needed.
+        run: cargo test --workspace
+
+  phone:
+    name: Phone page (real PC code, headless browser)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Build the headless client
+        run: cargo build --release -p crosswire-core --example cli
+      - name: Pair, stream and reconnect several times
+        # Edge with fake devices plays the phone; the Rust client is the PC. Fails unless every round delivers sound
+        # and picture to the PC.
+        shell: pwsh
+        run: |
+          $edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+          if (-not (Test-Path $edge)) { throw "Edge not found at $edge" }
+          node scripts/test-phone-stress.mjs target/release/examples/cli.exe phone-web "$env:RUNNER_TEMP/phone-stress" $edge
+          if ($LASTEXITCODE -ne 0) { throw 'phone stress test failed' }
+
+  installer:
+    name: Windows (release build, installer)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Build the installer
+        shell: pwsh
+        run: ./scripts/build-installer.ps1
+      - name: The installer exists and carries the virtual camera
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem target/release/bundle/nsis/*-setup.exe
+          if ($exe.Count -ne 1) { throw "Expected one installer, found $($exe.Count)" }
+          if ($exe.Length -lt 5MB) { throw "Installer is suspiciously small ($($exe.Length) bytes)" }
+          if (-not (Test-Path target/release/crosswire_vcam.dll)) { throw 'crosswire_vcam.dll was not built' }
+          $exe | Select-Object Name, Length
+
+  android:
+    name: Android (build, lint)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Build the debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon
+      - name: Android lint
+        run: ./gradlew :app:lintDebug --no-daemon
+
+  rules:
+    name: Repository rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Files, personal details and versions (docs/RULES.md)
+        run: python3 scripts/check-rules.py

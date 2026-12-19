@@ -1,0 +1,19 @@
+/target
+node_modules
+/src-tauri/gen
+*.wav
+android/local.properties
+android/.gradle
+android/build
+android/app/build
+*.apk
+
+# Machine-specific build settings and local files
+/.cargo/
+.vs/
+.idea/
+*.keystore
+*.jks
+signing.properties
+local.properties
+Thumbs.db

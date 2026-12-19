@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<title>Crosswire — Crosspoint</title>
+<path fill="#172C3C" d="M0 0h512v512H0z"/>
+<g transform="translate(256 256) scale(.9) translate(-256 -256)">
+  <g fill="#E0D49E">
+    <path d="M134 134h40v40h-40zm102 0h40v40h-40zm102 0h40v40h-40z
+             M134 236h40v40h-40zm204 0h40v40h-40zM134 338h40v40h-40z"/>
+    <path d="M231 231h50v107h97v40H231z"/>
+  </g>
+</g>
+</svg>

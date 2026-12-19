@@ -1,0 +1,388 @@
+//! Client side of the Windows virtual camera.
+//!
+//! * [`is_installed`] checks that the `crosswire_vcam.dll` media source is registered (one-time admin step,
+//!   `scripts/install-vcam.ps1`).
+//! * [`VirtualCamera`] creates the camera with `MFCreateVirtualCamera` for as long as the object lives.
+//! * [`Feeder`] pushes NV12 frames to the source DLL (running inside the Windows Frame Server) through
+//!   shared memory, scaling them to the camera's fixed 1280x720.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{bail, Context, Result};
+use windows::core::HSTRING;
+use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY,
+};
+
+/// Must match `crosswire_vcam::CLSID_VCAM`.
+pub const CLSID: &str = "{5B7C2E6A-3F1D-4C8B-9A52-6D0E1F4B7A31}";
+pub const SHM_NAME: &str = "Global\\KeyErrorFinn.CrosswireVCam";
+pub const WIDTH: u32 = 1280;
+pub const HEIGHT: u32 = 720;
+const MAGIC: u32 = 0x4356_5743;
+
+/// Is the media source registered on this PC?
+pub fn is_installed() -> bool {
+    let key = format!("SOFTWARE\\Classes\\CLSID\\{CLSID}\\InprocServer32");
+    unsafe {
+        let mut h = HKEY::default();
+        let r = RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            &HSTRING::from(key),
+            None,
+            KEY_READ | KEY_WOW64_64KEY,
+            &mut h,
+        );
+        if r == ERROR_SUCCESS {
+            let _ = RegCloseKey(h);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// A registered virtual camera ("Crosswire Camera") that exists while this value is alive.
+pub struct VirtualCamera {
+    cam: IMFVirtualCamera,
+}
+
+impl VirtualCamera {
+    pub fn start(friendly_name: &str) -> Result<Self> {
+        if !is_installed() {
+            bail!("The virtual camera is not installed on this PC (run scripts\\install-vcam.ps1 as administrator).");
+        }
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            MFStartup(MF_VERSION, MFSTARTUP_FULL).context("Media Foundation failed to start")?;
+            let cam = MFCreateVirtualCamera(
+                MFVirtualCameraType_SoftwareCameraSource,
+                MFVirtualCameraLifetime_Session,
+                MFVirtualCameraAccess_CurrentUser,
+                &HSTRING::from(friendly_name),
+                &HSTRING::from(CLSID),
+                None,
+            )
+            .context("Windows refused to create the virtual camera (it needs Windows 11)")?;
+            cam.Start(None).context("Could not start the virtual camera")?;
+            Ok(Self { cam })
+        }
+    }
+}
+
+impl Drop for VirtualCamera {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.cam.Remove();
+            let _ = self.cam.Shutdown();
+        }
+    }
+}
+
+struct FeedShared {
+    slot: Mutex<Option<(u32, u32, Vec<u8>)>>,
+    cv: Condvar,
+    stop: AtomicBool,
+}
+
+/// Writes frames to the source DLL's shared memory from its own thread, so a missing reader never stalls video decoding or the in-app preview. Only the newest frame is kept.
+pub struct Feeder {
+    shared: Arc<FeedShared>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Default for Feeder {
+    fn default() -> Self {
+        Self::new(|_| {})
+    }
+}
+
+impl Feeder {
+    /// `on_status` is told in plain words when the connection to the camera service changes.
+    pub fn new(on_status: impl Fn(String) + Send + 'static) -> Self {
+        let shared = Arc::new(FeedShared {
+            slot: Mutex::new(None),
+            cv: Condvar::new(),
+            stop: AtomicBool::new(false),
+        });
+        let s2 = shared.clone();
+        let worker = std::thread::Builder::new()
+            .name("vcam-feeder".into())
+            .spawn(move || feeder_loop(s2, on_status))
+            .ok();
+        Self { shared, worker }
+    }
+
+    /// Hand over one NV12 frame (any even size); replaces a frame that hasn't been written yet.
+    pub fn send(&mut self, width: u32, height: u32, nv12: &[u8]) {
+        let mut slot = self.shared.slot.lock().unwrap();
+        match slot.as_mut() {
+            Some((w, h, buf)) => {
+                *w = width;
+                *h = height;
+                buf.clear();
+                buf.extend_from_slice(nv12);
+            }
+            None => *slot = Some((width, height, nv12.to_vec())),
+        }
+        drop(slot);
+        self.shared.cv.notify_one();
+    }
+}
+
+impl Drop for Feeder {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        self.shared.cv.notify_all();
+        if let Some(h) = self.worker.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+/// The shared-memory section the source DLL creates (layout documented in `crosswire-vcam`).
+struct Mapping {
+    base: *mut u8,
+}
+
+const SHM_HEADER: usize = 32;
+
+impl Mapping {
+    fn open() -> std::io::Result<Mapping> {
+        use windows::Win32::System::Memory::{MapViewOfFile, OpenFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE};
+        unsafe {
+            let h = OpenFileMappingW(
+                (FILE_MAP_READ | FILE_MAP_WRITE).0,
+                false,
+                &HSTRING::from(std::env::var("CROSSWIRE_VCAM_SHM").unwrap_or_else(|_| SHM_NAME.to_string())),
+            )
+            .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))?;
+            let view = MapViewOfFile(
+                h,
+                FILE_MAP_READ | FILE_MAP_WRITE,
+                0,
+                0,
+                SHM_HEADER + (WIDTH * HEIGHT * 3 / 2) as usize,
+            );
+            if view.Value.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(Mapping {
+                base: view.Value as *mut u8,
+            })
+        }
+    }
+    fn word(&self, i: usize) -> &std::sync::atomic::AtomicU32 {
+        unsafe { &*(self.base.add(i * 4) as *const std::sync::atomic::AtomicU32) }
+    }
+    /// Publish one 1280x720 NV12 frame (seqlock: odd sequence number while writing).
+    fn write(&self, nv12: &[u8]) {
+        let seq = self.word(1).load(Ordering::Relaxed);
+        self.word(1).store(seq.wrapping_add(1) | 1, Ordering::Release);
+        self.word(0).store(MAGIC, Ordering::Relaxed);
+        self.word(2).store(WIDTH, Ordering::Relaxed);
+        self.word(3).store(HEIGHT, Ordering::Relaxed);
+        unsafe { std::ptr::copy_nonoverlapping(nv12.as_ptr(), self.base.add(SHM_HEADER), nv12.len()) };
+        std::sync::atomic::fence(Ordering::Release);
+        self.word(1)
+            .store((seq.wrapping_add(1) | 1).wrapping_add(1), Ordering::Release);
+    }
+    /// Counter the DLL bumps every time it reads a picture.
+    fn reader_ticks(&self) -> u32 {
+        self.word(4).load(Ordering::Relaxed)
+    }
+}
+
+fn feeder_loop(shared: Arc<FeedShared>, on_status: impl Fn(String)) {
+    let mut map: Option<Mapping> = None;
+    let mut scaled = Vec::new();
+    let mut last_try: Option<Instant> = None;
+    let mut last_err: Option<i32> = None;
+    let mut waiting_told = false;
+    // Is an app reading? (ticks seen last time, when that changed, what we last told the user)
+    let mut ticks = 0u32;
+    let mut ticks_changed = Instant::now();
+    let mut reading: Option<bool> = None;
+    loop {
+        let (w, h, frame) = {
+            let mut slot = shared.slot.lock().unwrap();
+            loop {
+                if shared.stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                if let Some(f) = slot.take() {
+                    break f;
+                }
+                slot = shared.cv.wait(slot).unwrap();
+            }
+        };
+        if map.is_none() {
+            // The section exists once Windows has loaded the source (i.e. an app opened the camera).
+            if last_try.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
+                continue;
+            }
+            last_try = Some(Instant::now());
+            match Mapping::open() {
+                Ok(m) => {
+                    ticks = m.reader_ticks();
+                    ticks_changed = Instant::now();
+                    reading = None;
+                    map = Some(m);
+                    last_err = None;
+                    waiting_told = false;
+                    on_status("Virtual camera: connected to the Windows camera service.".into());
+                }
+                Err(e) => {
+                    let code = e.raw_os_error();
+                    // 2 = no such section yet: nobody has opened the camera. Anything else is a real problem.
+                    if code == Some(2) {
+                        if !waiting_told {
+                            waiting_told = true;
+                            on_status("Virtual camera: waiting for an app (Camera, Chrome, Teams...) to open \"Crosswire Camera\".".into());
+                        }
+                    } else if code != last_err {
+                        on_status(format!("Virtual camera: cannot reach the camera service ({e})."));
+                    }
+                    last_err = code;
+                    continue;
+                }
+            }
+        }
+        let Some(m) = map.as_ref() else { continue };
+        let payload: &[u8] = if (w, h) == (WIDTH, HEIGHT) {
+            &frame
+        } else {
+            scale_nv12_letterbox(&frame, w, h, WIDTH, HEIGHT, &mut scaled);
+            &scaled
+        };
+        m.write(payload);
+        // Tell the user whether anything is actually reading the picture.
+        let t = m.reader_ticks();
+        if t != ticks {
+            ticks = t;
+            ticks_changed = Instant::now();
+            if reading != Some(true) {
+                reading = Some(true);
+                on_status("Virtual camera: an app is receiving the video.".into());
+            }
+        } else if ticks_changed.elapsed() > Duration::from_secs(3) && reading != Some(false) {
+            reading = Some(false);
+            on_status("Virtual camera: no app is reading the camera at the moment.".into());
+        }
+    }
+}
+
+/// Scale `src` (NV12, even dimensions) into a `dw`x`dh` NV12 frame, keeping the aspect ratio and
+/// filling the borders with black. Nearest-neighbour: cheap, and fine for a webcam picture.
+pub fn scale_nv12_letterbox(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32, out: &mut Vec<u8>) {
+    let (sw, sh, dw, dh) = (sw as usize, sh as usize, dw as usize, dh as usize);
+    out.clear();
+    out.resize(dw * dh * 3 / 2, 0);
+    out[..dw * dh].fill(16);
+    out[dw * dh..].fill(128);
+    // Largest even-sized box with the source's aspect ratio that fits.
+    let (mut tw, mut th) = if sw * dh >= sh * dw {
+        (dw, sh * dw / sw)
+    } else {
+        (sw * dh / sh, dh)
+    };
+    tw &= !1;
+    th &= !1;
+    let (ox, oy) = (((dw - tw) / 2) & !1, ((dh - th) / 2) & !1);
+    for y in 0..th {
+        let sy = y * sh / th;
+        let row = &mut out[(oy + y) * dw + ox..(oy + y) * dw + ox + tw];
+        for (x, px) in row.iter_mut().enumerate() {
+            *px = src[sy * sw + x * sw / tw];
+        }
+    }
+    let (cb, sb) = (dw * dh, sw * sh);
+    for y in 0..th / 2 {
+        let sy = y * (sh / 2) / (th / 2);
+        for x in 0..tw / 2 {
+            let sx = x * (sw / 2) / (tw / 2);
+            let (d, s) = (cb + (oy / 2 + y) * dw + (ox / 2 + x) * 2, sb + sy * sw + sx * 2);
+            out[d] = src[s];
+            out[d + 1] = src[s + 1];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letterbox_keeps_aspect_and_planes() {
+        // 4:3 source (640x480, flat Y=200, U=60, V=90) into 16:9: black bars left and right.
+        let (sw, sh) = (640usize, 480usize);
+        let mut src = vec![0u8; sw * sh * 3 / 2];
+        src[..sw * sh].fill(200);
+        for i in 0..sw * sh / 4 {
+            src[sw * sh + i * 2] = 60;
+            src[sw * sh + i * 2 + 1] = 90;
+        }
+        let mut out = Vec::new();
+        scale_nv12_letterbox(&src, sw as u32, sh as u32, WIDTH, HEIGHT, &mut out);
+        let (dw, dh) = (WIDTH as usize, HEIGHT as usize);
+        assert_eq!(out.len(), dw * dh * 3 / 2);
+        // Picture box is 960x720 centred: x in 160..1120.
+        assert_eq!(out[dh / 2 * dw + 10], 16, "left bar should be black");
+        assert_eq!(out[dh / 2 * dw + dw - 10], 16, "right bar should be black");
+        assert_eq!(out[dh / 2 * dw + dw / 2], 200, "centre should be the picture");
+        let c = dw * dh + (dh / 4) * dw + (dw / 4) * 2;
+        assert_eq!((out[c], out[c + 1]), (60, 90), "chroma order preserved");
+    }
+
+    #[test]
+    fn same_aspect_fills_frame() {
+        let (sw, sh) = (640usize, 360usize);
+        let mut src = vec![100u8; sw * sh * 3 / 2];
+        src[sw * sh..].fill(128);
+        let mut out = Vec::new();
+        scale_nv12_letterbox(&src, sw as u32, sh as u32, WIDTH, HEIGHT, &mut out);
+        assert!(
+            out[..(WIDTH * HEIGHT) as usize].iter().all(|&v| v == 100),
+            "no bars expected for 16:9"
+        );
+    }
+
+    #[test]
+    fn writes_frames_in_the_layout_the_dll_reads() {
+        use windows::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows::Win32::System::Memory::{
+            CreateFileMappingW, MapViewOfFile, FILE_MAP_READ, FILE_MAP_WRITE, PAGE_READWRITE,
+        };
+        let name = "Local\\CrosswireCoreTest";
+        let size = SHM_HEADER + (WIDTH * HEIGHT * 3 / 2) as usize;
+        unsafe {
+            let h = CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                None,
+                PAGE_READWRITE,
+                0,
+                size as u32,
+                &HSTRING::from(name),
+            )
+            .unwrap();
+            let view = MapViewOfFile(h, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, size);
+            std::env::set_var("CROSSWIRE_VCAM_SHM", name);
+            let m = Mapping::open().expect("open");
+            let frame = vec![77u8; (WIDTH * HEIGHT * 3 / 2) as usize];
+            m.write(&frame);
+            let base = view.Value as *const u8;
+            let word =
+                |i: usize| u32::from_le_bytes(std::slice::from_raw_parts(base.add(i * 4), 4).try_into().unwrap());
+            assert_eq!((word(0), word(2), word(3)), (MAGIC, WIDTH, HEIGHT));
+            assert_eq!(word(1) % 2, 0, "sequence must be even once the write is finished");
+            assert_ne!(word(1), 0);
+            assert_eq!(*base.add(SHM_HEADER), 77);
+            assert_eq!(*base.add(size - 1), 77);
+        }
+    }
+}

@@ -1,0 +1,6 @@
+# Copy to .cargo/config.toml (which Git ignores) only if `cmake` is not on your PATH.
+# The bundled libopus is built with CMake. Visual Studio Build Tools ship one but don't put it on PATH,
+# so point the `cmake` crate at it. `force = false`: a CMAKE environment variable you set yourself wins.
+# Adjust the path to your Visual Studio edition and version.
+[env]
+CMAKE = { value = "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe", force = false }

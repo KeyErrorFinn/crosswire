@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_background">#222624</color>
+    <!-- Page background (phone-web/style.css), shown behind the system bars and while loading. -->
+    <color name="page_background">#F1EFEA</color>
+</resources>

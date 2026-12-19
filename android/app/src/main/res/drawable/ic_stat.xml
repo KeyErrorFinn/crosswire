@@ -1,0 +1,13 @@
+<!-- Notification icon: the "Patch" mark in white (Android tints it). Fills the 24dp canvas a little more than
+     the launcher icon does, so it stays legible in the status bar. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <group android:scaleX="0.046875" android:scaleY="0.046875">
+        <group android:pivotX="256" android:pivotY="256" android:scaleX="1.5" android:scaleY="1.5">
+            <path android:strokeColor="#FFFFFFFF" android:strokeWidth="30" android:fillColor="#00000000"
+                android:pathData="M165,347l61,-61m60,-60 61,-61M165,165l182,182" />
+            <path android:fillColor="#FFFFFFFF"
+                android:pathData="M119,152l33,-33 49,49 -33,33zM360,119l33,33 -49,49 -33,-33zM393,360l-33,33 -49,-49 33,-33zM152,393l-33,-33 49,-49 33,33z" />
+        </group>
+    </group>
+</vector>

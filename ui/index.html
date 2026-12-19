@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Crosswire</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Icons (Lucide). Used as <svg class="i"><use href="#i-name"/></svg>. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
+    <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="m2 2 20 20"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><path d="M12 19v3"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><path d="m16 13 5.22 3.48a.5.5 0 0 0 .78-.42V7.87a.5.5 0 0 0-.75-.43L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></symbol>
+    <symbol id="i-video-off" viewBox="0 0 24 24"><path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5.25-3.06a.5.5 0 0 1 .75.43v8.2"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><path d="m2 2 20 20"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.41 7.59A1.4 1.4 0 0 1 5.42 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.42a1.4 1.4 0 0 1 1 .41l3.38 3.39a.7.7 0 0 0 1.2-.5z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.36 18.36a9 9 0 0 0 0-12.73"/></symbol>
+    <symbol id="i-volume-off" viewBox="0 0 24 24"><path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.41 7.59A1.4 1.4 0 0 1 5.42 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.42a1.4 1.4 0 0 1 1 .41l3.38 3.39a.7.7 0 0 0 1.2-.5z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.86a10 10 0 0 1 14 0"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+    <symbol id="i-qr" viewBox="0 0 24 24"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M17 7 7 17"/><path d="M17 17H7V7"/></symbol>
+    <symbol id="i-cable" viewBox="0 0 24 24"><circle cx="6" cy="17" r="3"/><circle cx="18" cy="7" r="3"/><path d="M6 14c0-6 12-1 12-4"/></symbol>
+  </svg>
+
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <svg class="logo" viewBox="0 0 512 512" aria-hidden="true">
+          <rect width="512" height="512" rx="72" fill="#222624"/>
+          <g transform="translate(256 256) scale(.9) translate(-256 -256)">
+            <path fill="none" stroke="#F0B34D" stroke-width="27" d="M165 347l61-61m60-60 61-61M165 165l182 182"/>
+            <path fill="#F0B34D" d="M119 152l33-33 49 49-33 33zM360 119l33 33-49 49-33-33zM393 360l-33 33-49-49 33-33zM152 393l-33-33 49-49 33 33z"/>
+          </g>
+        </svg>
+        <span class="brand-name">Crosswire</span>
+        <span class="brand-sub" id="deviceName">This PC</span>
+      </div>
+      <div class="top-actions">
+        <div class="pill" id="pill" data-tone="idle"><span class="pill-dot"></span><span id="pillText">Ready</span><span class="pill-timer" id="pillTimer"></span></div>
+        <button class="icon-btn" id="activityBtn" title="Activity" aria-label="Activity"><svg class="i"><use href="#i-activity"/></svg><span class="badge" id="activityBadge" hidden></span></button>
+        <button class="icon-btn" id="settingsBtn" title="Settings" aria-label="Settings"><svg class="i"><use href="#i-settings"/></svg></button>
+      </div>
+    </header>
+
+    <div class="banner" id="firewallBanner" hidden>
+      <svg class="i"><use href="#i-shield"/></svg>
+      <div><strong>Windows Firewall will block other devices.</strong> Crosswire fixes this when you start waiting (Windows asks once), or you can fix it now.</div>
+      <button class="btn small" id="fixFirewallBtn">Fix now</button>
+    </div>
+
+    <main class="layout" id="layout">
+      <section class="panel" id="routesPanel" aria-labelledby="routesTitle">
+        <div class="panel-head">
+          <h2 id="routesTitle">Streams</h2>
+          <p id="routesHint">Pick a preset, or set each stream yourself.</p>
+        </div>
+
+        <div class="scenes" id="scenes" role="group" aria-label="Presets">
+          <button class="scene" data-scene="host">
+            <strong>Main PC</strong><small>Hear the VM; lend it my mic and webcam</small>
+          </button>
+          <button class="scene" data-scene="vm">
+            <strong>VM or remote PC</strong><small>Send my sound; use the other mic and webcam</small>
+          </button>
+          <button class="scene" data-scene="phone">
+            <strong>Phone</strong><small>Phone as mic, webcam or headphones</small>
+          </button>
+        </div>
+
+        <div class="routes">
+          <article class="route" data-kind="system_audio">
+            <div class="route-top">
+              <svg class="i route-icon"><use href="#i-headphones"/></svg>
+              <div class="route-title"><h3>Sound</h3><p class="route-sub"></p></div>
+              <div class="seg" role="radiogroup" aria-label="Sound">
+                <button data-mode="off" role="radio">Off</button><button data-mode="send" role="radio">Send</button><button data-mode="play" role="radio">Receive</button>
+              </div>
+            </div>
+            <div class="route-body">
+              <label class="select"><span class="deviceLabel"></span><select class="device"></select></label>
+              <p class="hint"></p>
+            </div>
+            <div class="route-live" hidden>
+              <div class="meter"><div class="meter-fill"></div></div>
+              <div class="chips"></div>
+              <button class="mute-btn" title="Mute" aria-pressed="false"><svg class="i"><use href="#i-volume"/></svg></button>
+            </div>
+          </article>
+
+          <article class="route" data-kind="microphone">
+            <div class="route-top">
+              <svg class="i route-icon"><use href="#i-mic"/></svg>
+              <div class="route-title"><h3>Microphone</h3><p class="route-sub"></p></div>
+              <div class="seg" role="radiogroup" aria-label="Microphone">
+                <button data-mode="off" role="radio">Off</button><button data-mode="send" role="radio">Send</button><button data-mode="play" role="radio">Receive</button>
+              </div>
+            </div>
+            <div class="route-body">
+              <label class="select"><span class="deviceLabel"></span><select class="device"></select></label>
+              <p class="hint"></p>
+            </div>
+            <div class="route-live" hidden>
+              <div class="meter"><div class="meter-fill"></div></div>
+              <div class="chips"></div>
+              <button class="mute-btn" title="Mute" aria-pressed="false"><svg class="i"><use href="#i-mic"/></svg></button>
+            </div>
+          </article>
+
+          <article class="route" data-kind="camera">
+            <div class="route-top">
+              <svg class="i route-icon"><use href="#i-video"/></svg>
+              <div class="route-title"><h3>Webcam</h3><p class="route-sub"></p></div>
+              <div class="seg" role="radiogroup" aria-label="Webcam">
+                <button data-mode="off" role="radio">Off</button><button data-mode="send" role="radio">Send</button><button data-mode="play" role="radio">Receive</button>
+              </div>
+            </div>
+            <div class="route-body">
+              <label class="select"><span class="deviceLabel"></span><select class="device"></select></label>
+              <p class="hint"></p>
+            </div>
+            <div class="route-live" hidden>
+              <div class="chips"></div>
+              <button class="mute-btn" title="Turn camera off" aria-pressed="false"><svg class="i"><use href="#i-video"/></svg></button>
+            </div>
+          </article>
+        </div>
+        <div class="callout warn" id="noDevice" hidden></div>
+      </section>
+
+      <section class="panel" id="connectPanel">
+        <div id="connectView">
+          <div class="tabs" role="tablist">
+            <button role="tab" data-tab="nearby">Connect to a PC</button>
+            <button role="tab" data-tab="host">Let a PC connect</button>
+            <button role="tab" data-tab="phone">Phone</button>
+          </div>
+
+          <div class="tab-wrap">
+            <div class="callout error" id="lastError" hidden></div>
+
+            <div class="tab-body" id="tab-nearby">
+              <div class="recent" id="recent" hidden>
+                <div class="recent-text"><small>Last connected</small><strong id="recentName"></strong><span id="recentAddr"></span></div>
+                <button class="btn primary" id="recentBtn">Reconnect</button>
+              </div>
+              <div class="section-label"><span>On this network</span><span class="scan">searching</span></div>
+              <div class="peers" id="peers"></div>
+              <div class="manual">
+                <label class="field"><span>Address</span><input id="addr" placeholder="192.168.1.20" autocomplete="off" spellcheck="false"></label>
+                <label class="field pin-field"><span>PIN</span><input id="pin" placeholder="000000" inputmode="numeric" maxlength="6" autocomplete="off"></label>
+              </div>
+              <button class="btn primary wide" id="connectBtn">Connect</button>
+            </div>
+
+            <div class="tab-body" id="tab-host" hidden>
+              <div class="hero">
+                <h3>Wait for the other PC</h3>
+                <p>This PC shows a 6-digit PIN. On the other PC, open <em>Connect to a PC</em>, pick this one and type the PIN.</p>
+                <label class="switch-row"><span><strong>Keep the same PIN</strong><small>The other PC can then reconnect by itself, even after a restart</small></span><input type="checkbox" class="switch" id="keepPinQuick"></label>
+                <button class="btn primary wide" id="listenBtn">Start waiting</button>
+              </div>
+            </div>
+
+            <div class="tab-body" id="tab-phone" hidden>
+              <div class="hero">
+                <h3>Use an Android phone</h3>
+                <p>The phone can be a microphone, a webcam or wireless headphones for this PC.</p>
+                <ol class="steps">
+                  <li>Put the phone and this PC on the same Wi-Fi.</li>
+                  <li>Open Crosswire on the phone and pick what it should do.</li>
+                  <li>Tap <em>Scan QR code</em> and scan the code shown here.</li>
+                </ol>
+                <label class="switch-row"><span><strong>Keep the same pairing code</strong><small>Next time the phone reconnects with one tap</small></span><input type="checkbox" class="switch" id="keepCodeQuick"></label>
+                <button class="btn primary wide" id="phoneBtn"><svg class="i"><use href="#i-qr"/></svg>Show QR code</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="sessionView" hidden>
+          <div class="session-head">
+            <div class="avatar" id="peerAvatar"><svg class="i"><use href="#i-monitor"/></svg></div>
+            <div class="session-text">
+              <div class="state" id="state">Starting...</div>
+              <div class="detail" id="detail"></div>
+            </div>
+            <button class="btn danger" id="stopBtn">Stop</button>
+          </div>
+
+          <div class="pair-card" id="pinBox" hidden>
+            <div class="pair-label">Type this PIN on the other PC</div>
+            <div class="pin-digits" id="pinValue"></div>
+            <button class="btn ghost small" id="copyPinBtn"><svg class="i"><use href="#i-copy"/></svg>Copy PIN</button>
+            <div class="addr-list" id="pinAddr"></div>
+            <div class="waiting"><span class="spinner"></span>Waiting for the other PC</div>
+          </div>
+
+          <div class="pair-card" id="phoneBox" hidden>
+            <div class="pair-label">Scan with the Crosswire app</div>
+            <div class="qr" id="phoneQr"></div>
+            <div class="pair-label">or type this code</div>
+            <div class="code" id="phoneCode"></div>
+            <div class="addr-list" id="phoneAddr"></div>
+            <div class="waiting"><span class="spinner"></span>Waiting for the phone</div>
+          </div>
+
+          <div class="video" id="videoBox" hidden>
+            <canvas id="preview" width="640" height="360"></canvas>
+            <div class="video-badge" id="videoBadge"></div>
+          </div>
+
+          <div class="live-grid" id="liveGrid" hidden>
+            <div class="stat"><small>Connected</small><strong id="liveTime">0:00</strong></div>
+            <div class="stat"><small>Connection</small><strong id="liveQuality">Good</strong></div>
+            <div class="stat"><small>Data</small><strong id="liveRate">0 kbps</strong></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="scrim" id="scrim" hidden></div>
+  <aside class="drawer" id="activityDrawer" aria-label="Activity" hidden>
+    <div class="drawer-head"><h2>Activity</h2><button class="btn ghost small" id="clearLogBtn">Clear</button><button class="icon-btn" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="log" id="log" aria-live="polite"><p class="empty">Nothing yet.</p></div>
+  </aside>
+
+  <aside class="drawer" id="settingsDrawer" aria-label="Settings" hidden>
+    <div class="drawer-head"><h2>Settings</h2><button class="icon-btn" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="drawer-body">
+      <section class="set-group">
+        <h3>Appearance</h3>
+        <div class="seg wide" id="themeSeg" role="radiogroup" aria-label="Theme">
+          <button data-theme="system" role="radio">System</button><button data-theme="light" role="radio">Light</button><button data-theme="dark" role="radio">Dark</button>
+        </div>
+      </section>
+
+      <section class="set-group">
+        <h3>Pairing</h3>
+        <label class="switch-row"><span><strong>Keep the same PIN</strong><small id="keepPinInfo">A new PIN every time you start waiting</small></span><input type="checkbox" class="switch" id="keepPin"></label>
+        <label class="switch-row"><span><strong>Keep the same phone code</strong><small id="keepCodeInfo">A new code every time you show the QR code</small></span><input type="checkbox" class="switch" id="keepCode"></label>
+        <button class="btn ghost small" id="newSecretsBtn"><svg class="i"><use href="#i-refresh"/></svg>Make a new PIN and code</button>
+      </section>
+
+      <section class="set-group">
+        <h3>Start-up</h3>
+        <label class="switch-row"><span><strong>Start with Windows</strong><small>Starts in the notification area when you sign in</small></span><input type="checkbox" class="switch" id="launchAtLogin"></label>
+        <label class="field"><span>When Crosswire starts</span>
+          <select id="startupAction">
+            <option value="none">Do nothing</option>
+            <option value="listen">Wait for a PC (Let a PC connect)</option>
+            <option value="connect">Reconnect to the last PC</option>
+            <option value="phone">Wait for my phone</option>
+          </select>
+        </label>
+        <p class="note" id="startupNote"></p>
+        <label class="switch-row"><span><strong>Keep running when the window is closed</strong><small>Streaming carries on. Open Crosswire again from the notification area.</small></span><input type="checkbox" class="switch" id="closeToTray"></label>
+      </section>
+
+      <section class="set-group">
+        <h3>This PC</h3>
+        <div class="check-row" id="vcamRow"><span class="check-dot"></span><div><strong>Virtual camera</strong><small id="vcamInfo">Checking...</small></div></div>
+        <div class="check-row" id="cableRow"><span class="check-dot"></span><div><strong>Virtual microphone (VB-Cable)</strong><small id="cableInfo">Checking...</small></div></div>
+        <div class="check-row" id="fwRow"><span class="check-dot"></span><div><strong>Windows Firewall</strong><small id="fwInfo">Checking...</small></div><button class="btn ghost small" id="fwFixBtn" hidden>Fix</button></div>
+      </section>
+
+      <section class="set-group about">
+        <h3>About</h3>
+        <p>Crosswire <span id="version"></span><br>Sends sound, microphone and webcam between PCs, VMs and an Android phone on the same network. Nothing goes through the internet.</p>
+      </section>
+    </div>
+  </aside>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,34 @@
+name: Feature proposal
+description: A new stream, screen or a bigger change, to agree on before anyone builds it
+labels: [enhancement, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Small ideas are welcome in [Discussions](https://github.com/KeyErrorFinn/crosswire/discussions/categories/ideas) too. Read [where ideas go](https://github.com/KeyErrorFinn/crosswire/blob/master/CONTRIBUTING.md#where-does-my-idea-go) first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What it would do, and for whom
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do today instead
+      description: Other tools, workarounds, why they fall short.
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Rules
+      options:
+        - label: It stays local (LAN only, no account, no cloud, no telemetry; docs/RULES.md)
+          required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: Would you build it?
+      options:
+        - "Yes"
+        - "With help"
+        - "No, just suggesting"

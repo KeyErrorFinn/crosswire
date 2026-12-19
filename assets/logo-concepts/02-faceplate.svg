@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<title>Crosswire — Faceplate</title>
+<path fill="#EEE6D4" d="M0 0h512v512H0z"/>
+<rect x="113" y="178" width="286" height="156" rx="22" fill="#262B28"/>
+<g fill="#EEE6D4">
+  <circle cx="190" cy="256" r="45"/>
+  <circle cx="322" cy="256" r="45"/>
+</g>
+<g fill="#262B28">
+  <circle cx="190" cy="256" r="23"/>
+  <circle cx="322" cy="256" r="23"/>
+  <path d="M181 212h18v27h-18zm132 61h18v27h-18z"/>
+</g>
+</svg>
