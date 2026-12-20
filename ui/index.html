@@ -10,6 +10,9 @@
 <body>
   <!-- Icons (Lucide). Used as <svg class="i"><use href="#i-name"/></svg>. -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></symbol>
+    <symbol id="i-receive" viewBox="0 0 24 24"><path d="M17 7 7 17"/><path d="M16 17H7V8"/></symbol>
+    <symbol id="i-off" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m6.5 6.5 11 11"/></symbol>
     <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
     <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="m2 2 20 20"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><path d="M12 19v3"/></symbol>
@@ -73,23 +76,29 @@
 
         <div class="scenes" id="scenes" role="group" aria-label="Presets">
           <button class="scene" data-scene="host">
-            <strong>Main PC</strong><small>Hear the VM; lend it my mic and webcam</small>
+            <span class="scene-art"><img src="art/tile-lend.svg" alt=""></span>
+            <strong>Lend my devices</strong><small>My headphones, mic and webcam are here. Another PC or a VM uses them.</small>
+            <span class="scene-flow" aria-hidden="true"><span class="play"><svg class="i"><use href="#i-headphones"/></svg><svg class="i dir"><use href="#i-receive"/></svg></span><span class="send"><svg class="i"><use href="#i-mic"/></svg><svg class="i dir"><use href="#i-send"/></svg></span><span class="send"><svg class="i"><use href="#i-video"/></svg><svg class="i dir"><use href="#i-send"/></svg></span></span>
           </button>
           <button class="scene" data-scene="vm">
-            <strong>VM or remote PC</strong><small>Send my sound; use the other mic and webcam</small>
+            <span class="scene-art"><img src="art/tile-borrow.svg" alt=""></span>
+            <strong>Borrow devices</strong><small>This PC or VM uses the headphones, mic and webcam of another PC.</small>
+            <span class="scene-flow" aria-hidden="true"><span class="send"><svg class="i"><use href="#i-headphones"/></svg><svg class="i dir"><use href="#i-send"/></svg></span><span class="play"><svg class="i"><use href="#i-mic"/></svg><svg class="i dir"><use href="#i-receive"/></svg></span><span class="play"><svg class="i"><use href="#i-video"/></svg><svg class="i dir"><use href="#i-receive"/></svg></span></span>
           </button>
           <button class="scene" data-scene="phone">
-            <strong>Phone</strong><small>Phone as mic, webcam or headphones</small>
+            <span class="scene-art"><img src="art/tile-phone.svg" alt=""></span>
+            <strong>Use my phone</strong><small>My Android phone becomes this PC's mic, webcam or headphones.</small>
+            <span class="scene-flow" aria-hidden="true"><span class="send"><svg class="i"><use href="#i-headphones"/></svg><svg class="i dir"><use href="#i-send"/></svg></span><span class="play"><svg class="i"><use href="#i-mic"/></svg><svg class="i dir"><use href="#i-receive"/></svg></span><span class="play"><svg class="i"><use href="#i-video"/></svg><svg class="i dir"><use href="#i-receive"/></svg></span></span>
           </button>
         </div>
 
         <div class="routes">
           <article class="route" data-kind="system_audio">
             <div class="route-top">
-              <svg class="i route-icon"><use href="#i-headphones"/></svg>
+              <span class="route-art"><img src="art/obj-headphones.svg" alt=""></span>
               <div class="route-title"><h3>Sound</h3><p class="route-sub"></p></div>
               <div class="seg" role="radiogroup" aria-label="Sound">
-                <button data-mode="off" role="radio">Off</button><button data-mode="send" role="radio">Send</button><button data-mode="play" role="radio">Receive</button>
+                <button data-mode="off" role="radio"><svg class="i"><use href="#i-off"/></svg>Off</button><button data-mode="send" role="radio"><svg class="i"><use href="#i-send"/></svg>Send</button><button data-mode="play" role="radio"><svg class="i"><use href="#i-receive"/></svg>Receive</button>
               </div>
             </div>
             <div class="route-body">
@@ -105,10 +114,10 @@
 
           <article class="route" data-kind="microphone">
             <div class="route-top">
-              <svg class="i route-icon"><use href="#i-mic"/></svg>
+              <span class="route-art"><img src="art/obj-mic.svg" alt=""></span>
               <div class="route-title"><h3>Microphone</h3><p class="route-sub"></p></div>
               <div class="seg" role="radiogroup" aria-label="Microphone">
-                <button data-mode="off" role="radio">Off</button><button data-mode="send" role="radio">Send</button><button data-mode="play" role="radio">Receive</button>
+                <button data-mode="off" role="radio"><svg class="i"><use href="#i-off"/></svg>Off</button><button data-mode="send" role="radio"><svg class="i"><use href="#i-send"/></svg>Send</button><button data-mode="play" role="radio"><svg class="i"><use href="#i-receive"/></svg>Receive</button>
               </div>
             </div>
             <div class="route-body">
@@ -124,10 +133,10 @@
 
           <article class="route" data-kind="camera">
             <div class="route-top">
-              <svg class="i route-icon"><use href="#i-video"/></svg>
+              <span class="route-art"><img src="art/obj-webcam.svg" alt=""></span>
               <div class="route-title"><h3>Webcam</h3><p class="route-sub"></p></div>
               <div class="seg" role="radiogroup" aria-label="Webcam">
-                <button data-mode="off" role="radio">Off</button><button data-mode="send" role="radio">Send</button><button data-mode="play" role="radio">Receive</button>
+                <button data-mode="off" role="radio"><svg class="i"><use href="#i-off"/></svg>Off</button><button data-mode="send" role="radio"><svg class="i"><use href="#i-send"/></svg>Send</button><button data-mode="play" role="radio"><svg class="i"><use href="#i-receive"/></svg>Receive</button>
               </div>
             </div>
             <div class="route-body">
@@ -145,17 +154,18 @@
 
       <section class="panel" id="connectPanel">
         <div id="connectView">
-          <div class="tabs" role="tablist">
-            <button role="tab" data-tab="nearby">Connect to a PC</button>
-            <button role="tab" data-tab="host">Let a PC connect</button>
-            <button role="tab" data-tab="phone">Phone</button>
+          <div class="panel-head">
+            <h2 id="paneTitle">Connect to the other PC</h2>
+            <p id="paneHint"></p>
           </div>
 
           <div class="tab-wrap">
             <div class="callout error" id="lastError" hidden></div>
 
             <div class="tab-body" id="tab-nearby">
+              <img class="nearby-art" src="art/hero-nearby.webp" alt="">
               <div class="recent" id="recent" hidden>
+                <img class="recent-art" src="art/dev-pc.svg" alt="">
                 <div class="recent-text"><small>Last connected</small><strong id="recentName"></strong><span id="recentAddr"></span></div>
                 <button class="btn primary" id="recentBtn">Reconnect</button>
               </div>
@@ -166,20 +176,22 @@
                 <label class="field pin-field"><span>PIN</span><input id="pin" placeholder="000000" inputmode="numeric" maxlength="6" autocomplete="off"></label>
               </div>
               <button class="btn primary wide" id="connectBtn">Connect</button>
+              <button class="swap" data-pane="host">Can't reach the other PC? Let it connect to this one instead</button>
             </div>
 
             <div class="tab-body" id="tab-host" hidden>
               <div class="hero">
-                <h3>Wait for the other PC</h3>
-                <p>This PC shows a 6-digit PIN. On the other PC, open <em>Connect to a PC</em>, pick this one and type the PIN.</p>
+                <img class="hero-art" src="art/hero-wait.svg" alt="">
+                <p>This PC shows a 6-digit PIN. On the other PC, pick this one from the list and type the PIN.</p>
                 <label class="switch-row"><span><strong>Keep the same PIN</strong><small>The other PC can then reconnect by itself, even after a restart</small></span><input type="checkbox" class="switch" id="keepPinQuick"></label>
                 <button class="btn primary wide" id="listenBtn">Start waiting</button>
+                <button class="swap" data-pane="nearby">Or connect from this PC instead</button>
               </div>
             </div>
 
             <div class="tab-body" id="tab-phone" hidden>
               <div class="hero">
-                <h3>Use an Android phone</h3>
+                <img class="hero-art" src="art/hero-phone.svg" alt="">
                 <p>The phone can be a microphone, a webcam or wireless headphones for this PC.</p>
                 <ol class="steps">
                   <li>Put the phone and this PC on the same Wi-Fi.</li>
@@ -195,7 +207,7 @@
 
         <div id="sessionView" hidden>
           <div class="session-head">
-            <div class="avatar" id="peerAvatar"><svg class="i"><use href="#i-monitor"/></svg></div>
+            <div class="avatar" id="peerAvatar"><img src="art/dev-pc.svg" alt=""></div>
             <div class="session-text">
               <div class="state" id="state">Starting...</div>
               <div class="detail" id="detail"></div>
@@ -246,7 +258,7 @@
     <div class="drawer-body">
       <section class="set-group">
         <h3>Appearance</h3>
-        <div class="seg wide" id="themeSeg" role="radiogroup" aria-label="Theme">
+        <div class="seg wide leds" id="themeSeg" role="radiogroup" aria-label="Theme">
           <button data-theme="system" role="radio">System</button><button data-theme="light" role="radio">Light</button><button data-theme="dark" role="radio">Dark</button>
         </div>
       </section>
@@ -264,7 +276,7 @@
         <label class="field"><span>When Crosswire starts</span>
           <select id="startupAction">
             <option value="none">Do nothing</option>
-            <option value="listen">Wait for a PC (Let a PC connect)</option>
+            <option value="listen">Wait for the other PC</option>
             <option value="connect">Reconnect to the last PC</option>
             <option value="phone">Wait for my phone</option>
           </select>
@@ -275,14 +287,15 @@
 
       <section class="set-group">
         <h3>This PC</h3>
-        <div class="check-row" id="vcamRow"><span class="check-dot"></span><div><strong>Virtual camera</strong><small id="vcamInfo">Checking...</small></div></div>
-        <div class="check-row" id="cableRow"><span class="check-dot"></span><div><strong>Virtual microphone (VB-Cable)</strong><small id="cableInfo">Checking...</small></div></div>
-        <div class="check-row" id="fwRow"><span class="check-dot"></span><div><strong>Windows Firewall</strong><small id="fwInfo">Checking...</small></div><button class="btn ghost small" id="fwFixBtn" hidden>Fix</button></div>
+        <div class="check-row" id="vcamRow"><img class="check-art" src="art/obj-webcam.svg" alt=""><span class="check-dot"></span><div><strong>Virtual camera</strong><small id="vcamInfo">Checking...</small></div></div>
+        <div class="check-row" id="cableRow"><img class="check-art" src="art/obj-mic.svg" alt=""><span class="check-dot"></span><div><strong>Virtual microphone (VB-Cable)</strong><small id="cableInfo">Checking...</small></div></div>
+        <div class="check-row" id="fwRow"><img class="check-art" src="art/dev-pc.svg" alt=""><span class="check-dot"></span><div><strong>Windows Firewall</strong><small id="fwInfo">Checking...</small></div><button class="btn ghost small" id="fwFixBtn" hidden>Fix</button></div>
       </section>
 
       <section class="set-group about">
         <h3>About</h3>
-        <p>Crosswire <span id="version"></span><br>Sends sound, microphone and webcam between PCs, VMs and an Android phone on the same network. Nothing goes through the internet.</p>
+        <div class="about-head"><img class="logo" src="art/logo.webp" alt=""><div><strong>Crosswire</strong><span id="version"></span></div></div>
+        <p>Sends sound, microphone and webcam between PCs, VMs and an Android phone on the same network. Nothing goes through the internet.</p>
       </section>
     </div>
   </aside>

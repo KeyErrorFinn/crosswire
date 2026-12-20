@@ -33,6 +33,15 @@ Libraries of note:
   code instead.
 - The Kotlin standard library and AndroidX libraries pulled in by Gradle (Apache-2.0).
 
+## Font and artwork in the apps
+
+- **Barlow Semi Condensed** (headings in the PC app and the phone app), Copyright 2017 The Barlow Project Authors, under
+  the SIL Open Font License 1.1. Subsetted to Latin and bundled as WOFF2 in `ui/fonts/` and `phone-web/fonts/`, each with
+  its licence (`OFL-Barlow.txt`).
+- **The drawings** (SVG) in `ui/art/` and `phone-web/art/` were drawn for Crosswire as SVG code, and **the two
+  photos** (`band.webp`, `hero-nearby.webp`) were generated for Crosswire with an image model; both are under the same
+  licences as the code. How they were made is in [docs/ART.md](docs/ART.md).
+
 ## README chart lettering
 
 The README's history charts are lettered with outlines taken from **Patrick Hand**, Copyright (c) 2010-2012 Patrick

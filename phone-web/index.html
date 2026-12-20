@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#171614">
+  <meta name="theme-color" content="#12110f">
   <title>Crosswire</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -23,6 +23,8 @@
     <symbol id="i-qr" viewBox="0 0 24 24"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/></symbol>
     <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></symbol>
+    <symbol id="i-receive" viewBox="0 0 24 24"><path d="M17 7 7 17"/><path d="M16 17H7V8"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
     <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
@@ -31,6 +33,7 @@
 
   <main class="app">
     <header class="top">
+      <div class="band" aria-hidden="true"></div>
       <svg class="logo" viewBox="0 0 512 512" aria-hidden="true">
         <rect width="512" height="512" rx="72" fill="#222624"/>
         <g transform="translate(256 256) scale(.9) translate(-256 -256)">
@@ -48,33 +51,34 @@
       <div class="roles">
         <label class="role">
           <input type="checkbox" id="micSend" checked>
-          <svg class="i role-icon"><use href="#i-mic"/></svg>
-          <span class="role-text"><strong>Microphone</strong><small>The PC hears this phone</small></span>
           <span class="tick"><svg class="i"><use href="#i-check"/></svg></span>
+          <span class="role-art"><img src="art/obj-mic.svg" alt=""><span class="dir send" title="The phone sends this to the PC"><svg class="i"><use href="#i-send"/></svg>To PC</span></span>
+          <span class="role-text"><strong>Microphone</strong><small>The PC hears this phone</small></span>
         </label>
         <label class="role">
           <input type="checkbox" id="camSend">
-          <svg class="i role-icon"><use href="#i-video"/></svg>
-          <span class="role-text"><strong>Webcam</strong><small>The PC sees this camera</small></span>
           <span class="tick"><svg class="i"><use href="#i-check"/></svg></span>
+          <span class="role-art"><img src="art/obj-webcam.svg" alt=""><span class="dir send" title="The phone sends this to the PC"><svg class="i"><use href="#i-send"/></svg>To PC</span></span>
+          <span class="role-text"><strong>Webcam</strong><small>The PC sees this camera</small></span>
         </label>
-        <div class="cam-opts" id="camField" hidden>
-          <div class="seg" id="facingSeg"><button data-v="user" class="on">Front</button><button data-v="environment">Back</button></div>
-          <div class="seg" id="qualitySeg"><button data-v="720" class="on">720p</button><button data-v="1080">1080p</button></div>
-          <input type="hidden" id="facing" value="user">
-        </div>
-        <p class="hint" id="camHint" hidden>Hold the phone sideways for a widescreen picture, and keep Crosswire open: Android pauses the camera in the background (sound keeps working).</p>
         <label class="role">
           <input type="checkbox" id="hear">
-          <svg class="i role-icon"><use href="#i-headphones"/></svg>
-          <span class="role-text"><strong>Headphones</strong><small>Play the PC's sound on this phone</small></span>
           <span class="tick"><svg class="i"><use href="#i-check"/></svg></span>
+          <span class="role-art"><img src="art/obj-headphones.svg" alt=""><span class="dir play" title="The PC sends this to the phone"><svg class="i"><use href="#i-receive"/></svg>From PC</span></span>
+          <span class="role-text"><strong>Headphones</strong><small>Play the PC's sound here</small></span>
         </label>
       </div>
+      <div class="cam-opts" id="camField" hidden>
+        <div class="seg" id="facingSeg"><button data-v="user" class="on">Front</button><button data-v="environment">Back</button></div>
+        <div class="seg" id="qualitySeg"><button data-v="720" class="on">720p</button><button data-v="1080">1080p</button></div>
+        <input type="hidden" id="facing" value="user">
+      </div>
+      <p class="hint" id="camHint" hidden>Hold the phone sideways for a widescreen picture, and keep Crosswire open: Android pauses the camera in the background (sound keeps working).</p>
 
       <div class="connect">
         <div class="saved" id="saved" hidden>
-                    <span class="saved-text"><small>Last connected</small><strong id="savedName"></strong></span>
+          <img class="saved-art" src="art/dev-pc.svg" alt="">
+          <span class="saved-text"><small>Last connected</small><strong id="savedName"></strong></span>
           <button class="icon-btn" id="forgetBtn" aria-label="Forget this PC"><svg class="i"><use href="#i-x"/></svg></button>
         </div>
         <button id="reconnectBtn" class="btn primary big" hidden><svg class="i"><use href="#i-refresh"/></svg>Reconnect</button>
@@ -87,7 +91,7 @@
           <button id="connectBtn" class="btn primary big">Connect</button>
         </details>
       </div>
-      <p class="foot">On the PC, open Crosswire, go to <strong>Phone</strong> and press <strong>Show QR code</strong>. The phone and the PC must be on the same Wi-Fi.</p>
+      <p class="foot">On the PC, open Crosswire, pick <strong>Use my phone</strong> and press <strong>Show QR code</strong>. The phone and the PC must be on the same Wi-Fi.</p>
     </section>
 
     <!-- Live -->

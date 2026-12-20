@@ -507,7 +507,7 @@ function startViz(s) {
   };
   if (src) connect(src);
   const wave = new Uint8Array(1024);
-  const css = getComputedStyle(document.documentElement);
+  const css = getComputedStyle($('stage')); // the stage sets its own (always dark) colours
   const color = (name) => css.getPropertyValue(name).trim();
   let peak = 0;
   const draw = () => {

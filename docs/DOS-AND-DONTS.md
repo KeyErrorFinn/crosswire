@@ -36,7 +36,8 @@ sent back for something that isn't here yet, a line is added with a link to it. 
 |---|---|
 | Use the existing colours, spacing and components in `ui/style.css` and `phone-web/style.css` | Add a UI library or a one-off style system |
 | Keep sending orange and receiving steel blue wherever direction shows | Use colour for decoration |
-| Use hairline dividers, small radii and plain text labels | Add gradients, glows, glassmorphism, emoji as icons, big rounded cards or "sparkle" decorations |
+| Use the flat SVG drawings in `ui/art` and `phone-web/art`, the send and receive arrows, and dark displays for readings ([ART.md](ART.md)) | Add photo-like or painterly pictures, glows, glass effects, violet or cyan gradients, emoji as icons, tracked capitals or "sparkle" decorations |
+| Make new art match the family in [ART.md](ART.md) and say where it came from | Mix in stock icons, clip art or another style |
 | Write labels and messages the way a person would say them | Write marketing copy or exclamation marks |
 | Check a narrow window (about 420 px) and a wide one; check the phone page at about 360 px | Test only at one size |
 | Show what is missing (no camera, no cable) and how to fix it | Leave a blank space or a spinner that never ends |

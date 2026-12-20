@@ -29,7 +29,7 @@ From `docs/RULES.md`:
 - Names in shared namespaces carry `KeyErrorFinn`; renames need a migration.
 - It works out of the box; problems are fixed in the app or installer, not by asking people to run commands.
 - New facts are marked [V]/[I]/[U]; nothing invented. New art is original and says where it came from.
-- The flat design language is kept (no gradients, glows, emoji icons or decorative cards).
+- The studio-hardware design language is kept ([docs/ART.md](../../docs/ART.md)): no neon glows, glass effects, violet or cyan gradients, emoji icons or tracked capitals.
 - No agent or editor configuration that runs commands; no prebuilt binaries; no workflow edits inside a feature.
 
 ## Verdicts

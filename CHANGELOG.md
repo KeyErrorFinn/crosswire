@@ -6,6 +6,24 @@ that changes what people see.
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-20
+
+A redesign of both apps and a simpler way to connect.
+
+- **An illustrated look.** Both apps get flat, sticker-style drawings in the logo's colours: tiles for the three
+  set-ups, the headphones, microphone and webcam for each stream (greyed out when off), pictures for pairing and for
+  nearby PCs, and a dark patch-bay photo behind the header. Amber buttons, dark displays for meters, the PIN and live
+  numbers, and headings in Barlow Semi Condensed, bundled with the app ([docs/ART.md](docs/ART.md)); nothing is loaded
+  from the internet.
+- **Clearer set-ups.** "Main PC" and "VM or remote PC" are now **Lend my devices** and **Borrow devices**, and "Phone"
+  is **Use my phone** ("My Android phone becomes this PC's mic, webcam or headphones"). Each tile shows which way each
+  stream goes.
+- **One choice, one button.** The "Connect to a PC", "Let a PC connect" and "My phone" tabs are gone: the connect
+  panel follows the set-up (Lend my devices dials, Borrow devices waits with a PIN, Use my phone shows the QR code).
+  A "connect the other way" link swaps who dials, for networks where only one direction gets through.
+- **Send and Receive have arrows.** An orange arrow going out for Send and a steel-blue arrow coming in for Receive,
+  on the switches, on each stream's picture and on the phone app's tiles ("To PC", "From PC").
+
 ## 0.3.0 - 2026-12-19
 
 First public release: the first one built by CI from tagged source, with the Android app signed.

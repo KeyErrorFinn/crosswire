@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" stroke-linecap="round" stroke-linejoin="round">
+<path d="M16 28v4a16 16 0 0 0 32 0v-4" fill="none" stroke="#EEE6D4" stroke-width="13.5"/>
+<path d="M32 47v8" fill="none" stroke="#EEE6D4" stroke-width="14"/>
+<rect x="18" y="52" width="28" height="6" rx="3" fill="#EEE6D4" stroke="#EEE6D4" stroke-width="8.5"/>
+<rect x="22" y="7" width="20" height="34" rx="10" fill="#EEE6D4" stroke="#EEE6D4" stroke-width="8.5"/>
+<path d="M16 28v4a16 16 0 0 0 32 0v-4" fill="none" stroke="#16181A" stroke-width="7.5"/>
+<path d="M16 28v4a16 16 0 0 0 32 0v-4" fill="none" stroke="#6E7470" stroke-width="2.5"/>
+<path d="M32 47v8" fill="none" stroke="#16181A" stroke-width="7.5"/>
+<path d="M32 47v8" fill="none" stroke="#6E7470" stroke-width="2.5"/>
+<rect x="18" y="52" width="28" height="6" rx="3" fill="#3A3F3C" stroke="#16181A" stroke-width="2.5"/>
+<rect x="22" y="7" width="20" height="34" rx="10" fill="#6E7470" stroke="#16181A" stroke-width="2.5"/>
+<rect x="22" y="7" width="20" height="23" rx="10" fill="#3A3F3C" stroke="#16181A" stroke-width="2.5"/>
+<path d="M28 16h8m-9 6h10" fill="none" stroke="#A9AEAA" stroke-width="2.2"/>
+<circle cx="32" cy="35" r="1.8" fill="#F0B34D"/>
+</svg>

@@ -22,11 +22,6 @@ network. There is no account, no hosted server and nothing goes through the inte
 > (`KeyErrorFinn`) so that another program with the same name cannot clash with this one; see
 > [Names that carry the author's name](#names-that-carry-the-authors-name).
 
-**Status: 0.3.0.** Headphones, microphone, webcam, the Android phone and self-healing connections all work between a PC and
-a Hyper-V VM on it. The Windows installer is unsigned. The Android app is signed. It has not been run on a
-physical phone's real camera or Bluetooth headset in a long session, nor on Windows 10; see [Known gaps](#known-gaps).
-Expect rough edges.
-
 ## Screenshots
 
 These are captures of the interface running against a simulated session, with invented names and addresses and a
@@ -51,7 +46,7 @@ generated stand-in for the webcam picture. They contain no real computer, addres
 
 A session carries any mix of three **streams** over one pairing. For each one, one side *sends* and the other *plays*:
 
-| Stream | Typical main PC (real headphones and mic) | Typical VM |
+| Stream | **Lend my devices** (the PC with your real headphones, mic and webcam) | **Borrow devices** (typically a VM) |
 |---|---|---|
 | **Sound** (headphones) | **receive**: play on the headphones | **send**: the VM's system sound (WASAPI loopback, no driver) |
 | **Microphone** | **send** the real microphone | **receive**: play into a virtual cable such as VB-Cable's "CABLE Input" |
@@ -59,8 +54,10 @@ A session carries any mix of three **streams** over one pairing. For each one, o
 
 Apps in the VM then pick **"CABLE Output"** as their microphone and **"Crosswire Camera"** as their camera. VB-Cable is
 bring-your-own ([vb-audio.com/Cable](https://vb-audio.com/Cable/)); the app preselects "CABLE Input" for a received
-microphone when it finds it. Either side can start the connection, and the interface has one-click **Main PC**,
-**VM or remote PC** and **Phone** set-ups.
+microphone when it finds it. The interface has three one-click set-ups: **Lend my devices**, **Borrow devices** and
+**Use my phone**, and the connect panel follows the one you pick: the lending PC dials, the borrowing PC waits with a PIN,
+the phone set-up shows a QR code. If only one direction gets through your network, one link swaps who dials. Each Off /
+Send / Receive switch shows its direction: an orange arrow going out for Send, a steel-blue arrow coming in for Receive.
 
 - **Pairing by 6-digit PIN.** The PC that waits shows the PIN; the other types it (or picks the PC from the list of
   nearby PCs). Five wrong PINs lock the listener out. See [Safety and privacy](#safety-and-privacy).
@@ -83,8 +80,8 @@ microphone when it finds it. Either side can start the connection, and the inter
 
 ### The phone
 
-Use an Android phone as a **microphone**, **webcam** or **headphones** for a PC (or a VM on it). On the PC press "Show QR
-code for my phone" (the Phone set-up plays the phone's microphone and webcam on the PC and sends the PC's sound to the
+Use an Android phone as a **microphone**, **webcam** or **headphones** for a PC (or a VM on it). On the PC pick **Use my
+phone** and press "Show QR code" (the set-up plays the phone's microphone and webcam on the PC and sends the PC's sound to the
 phone), then open **Crosswire** on the phone and scan the code (or type the address and the 16-character pairing code).
 The phone then shows up on the PC as a normal virtual microphone (through VB-Cable) and as the "Crosswire Camera".
 
@@ -134,7 +131,7 @@ yourself (below) and `adb install -r` it.
 
 The listening side needs the firewall to let other PCs in (TCP 47800 for pairing, TCP 47801 for the phone, plus dynamic UDP
 ports for media). The installer creates that rule, and the app checks for itself: if the rule is missing or too narrow
-(for example only Private networks, while Hyper-V's switch is "Public"), pressing "Show PIN & wait" adds it after one Windows
+(for example only Private networks, while Hyper-V's switch is "Public"), pressing "Start waiting" adds it after one Windows
 permission prompt.
 
 ## Build and run
@@ -228,42 +225,6 @@ The interface talks to Rust through a small set of commands and two events; see
 hardware. The phone page is tested in a real browser against the real PC code: `scripts/test-phone-page.mjs`, and
 `scripts/test-phone-stress.mjs` (repeated connect and stop against one listener, which is part of CI), and in the Android
 emulator with `scripts/test-android-emulator.mjs`. Hardware probes are in `crates/crosswire-core/examples/`.
-
-## Known gaps
-
-Honesty about what hasn't been confirmed is part of this project. Open items:
-
-- **A physical phone.** The phone page was tested in Edge with fake devices and in the Android emulator (pairing,
-  microphone, camera, PC sound, foreground service) against the real PC code. A real camera, a Bluetooth headset and
-  Wi-Fi power saving on a physical phone have not been tested.
-- **Windows 10.** The virtual camera needs Windows 11 (`MFCreateVirtualCamera`). Windows 10 has not been tried.
-- **Audio and video sync.** Streams are played with low delay each on its own clock; there is no lip-sync correction yet.
-- **The background camera on Android.** Android pauses a WebView's camera when the app is in the background, so the
-  webcam needs the app open.
-- **Code signing.** The Windows installer is unsigned (SmartScreen will ask).
-- **A virtual microphone.** Crosswire plays a received microphone into a virtual audio device; it doesn't ship its own
-  driver, so VB-Cable (or similar) is needed.
-- **Networks.** Client isolation and guest Wi-Fi block peer-to-peer traffic; NAT hides PCs from each other (see
-  [Requirements](#requirements)). Nothing is relayed.
-
-## Similar software
-
-Nothing found does all of this in one app, which is the gap Crosswire fills: headphones **and** microphone **and** webcam,
-between PCs and VMs **and** a phone, peer to peer on your own network, with no account and no cloud. What exists today, by
-job:
-
-| Job | Existing tools | How they differ |
-|---|---|---|
-| Phone as webcam | Windows 11 "Link to Windows" connected camera, DroidCam, Iriun, Camo | Phone to PC only, one camera each; none moves a PC's webcam to a VM |
-| Phone as microphone, PC sound to phone | WO Mic, AudioRelay, SoundWire | Audio only; AudioRelay is freemium, SoundWire is proprietary |
-| PC sound to another PC | Scream, VB-Audio VBAN and Voicemeeter, SonoBus, Snapcast | Sound only, one direction or music-oriented; no mic or camera |
-| Mic or camera into a VM or remote session | Hyper-V Enhanced Session (RDP), Parsec mic passthrough, Citrix/RDP redirection, VirtualHere | Tied to the remote-desktop product; Enhanced Session often fails for webcams and is Windows-guest only |
-| Video over the network as a camera | NDI Tools "Webcam Input" | Needs an NDI source on the sender; audio and camera are separate set-ups |
-
-Where Crosswire is deliberately different: one pairing carries any mix of the three streams, each side can send or play per
-stream, the phone needs no PC-side driver, and the virtual camera is set up by the installer. Where others are better:
-DroidCam and Camo for phone camera quality and 1080p+ options, Scream for multicast to many receivers, NDI for production
-video, Parsec for full remote play.
 
 ## Help wanted
 

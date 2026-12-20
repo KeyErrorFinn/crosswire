@@ -9,7 +9,7 @@
 
 ### If this changes what people see
 - [ ] Screenshots attached (PC at a narrow and a wide window, phone at a narrow width); no real computer name, address or camera picture visible
-- [ ] Follows the flat design language (`docs/DOS-AND-DONTS.md`): no gradients, glows, emoji icons or decorative cards
+- [ ] Follows the studio-hardware design language (`docs/ART.md`, `docs/DOS-AND-DONTS.md`): no neon glows, glass effects, violet or cyan gradients, emoji icons or tracked capitals; new art says where it came from
 - [ ] A line under **Unreleased** in `CHANGELOG.md`
 
 ### If this touches pairing, the wire format or the network

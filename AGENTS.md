@@ -20,8 +20,11 @@ From [docs/RULES.md](docs/RULES.md):
 - **It must work out of the box.** Fix problems in the app or the installer; don't tell the person to run a command.
 - **Never invent** an API behaviour, GUID, registry key or wire format. Mark facts [V] verified, [I] inferred or
   [U] unknown, and say how a [V] was checked.
-- **Flat design language.** Warm greys, orange for sending, steel blue for receiving, hairline dividers, small radii,
-  monospace readings. No gradients, glows, glassmorphism, emoji icons or decorative cards (docs/DOS-AND-DONTS.md).
+- **Studio-hardware design language** ([docs/ART.md](docs/ART.md)). Flat sticker-style SVG drawings, amber for the
+  main action and what is selected, orange and an outgoing arrow for sending, steel blue and an incoming arrow for
+  receiving, dark displays with monospace for readings, Barlow Semi Condensed for headings. No photo-like or
+  painterly pictures, glows, glass effects, violet or cyan gradients, emoji icons or tracked capitals
+  (docs/DOS-AND-DONTS.md).
 - Don't commit agent or editor configuration that runs commands (hooks, tasks that run when a folder opens).
 - Don't edit `.github/workflows/` as part of a feature change.
 - Don't commit, push, tag or open pull requests unless the person asked you to.

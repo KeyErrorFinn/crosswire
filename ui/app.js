@@ -275,6 +275,7 @@ for (const k of KINDS) {
 
 $$('.scene').forEach((b) => (b.onclick = () => {
   const s = b.dataset.scene;
+  // The right panel follows the set-up: the lending PC dials, the borrowing PC waits (the swap link reverses this).
   if (s === 'host') { setModes('play', 'send', 'send'); selectTab('nearby'); }
   if (s === 'vm') { setModes('send', 'play', 'play'); selectTab('host'); }
   // Phone: its mic and camera arrive here; this PC's sound can go to the phone's headphones.
@@ -299,14 +300,21 @@ async function loadDevices() {
 // Connect panel
 // ---------------------------------------------------------------------------------------------
 
+const PANES = {
+  nearby: ['Connect to the other PC', 'Pick the PC that is waiting and type the PIN it shows.'],
+  host: ['Wait for the other PC', 'The other PC connects to this one with a PIN.'],
+  phone: ['Connect your phone', 'Show a QR code here and scan it with the Crosswire app.'],
+};
+// One pane at a time, chosen by the set-up (settings.tab keeps its old name so saved settings carry over).
 function selectTab(tab) {
+  if (!PANES[tab]) tab = 'nearby';
   settings.tab = tab;
   saveSettings();
-  $$('.tabs button').forEach((b) => { b.classList.toggle('on', b.dataset.tab === tab); b.setAttribute('aria-selected', b.dataset.tab === tab); });
-  for (const t of ['nearby', 'host', 'phone']) $('tab-' + t).hidden = t !== tab;
+  for (const t in PANES) $('tab-' + t).hidden = t !== tab;
+  [$('paneTitle').textContent, $('paneHint').textContent] = PANES[tab];
   renderRoutes();
 }
-$$('.tabs button').forEach((b) => (b.onclick = () => selectTab(b.dataset.tab)));
+$$('.swap').forEach((b) => (b.onclick = () => selectTab(b.dataset.pane)));
 
 const peers = new Map();
 function describeStreams(streams) {
@@ -325,7 +333,7 @@ function renderPeers() {
     const b = document.createElement('button');
     b.className = 'peer' + (current === addr ? ' on' : '');
     const last = settings.recent && settings.recent.name === p.name;
-    b.innerHTML = `<span class="peer-avatar">${icon('monitor')}</span>
+    b.innerHTML = `<span class="peer-avatar"><img src="art/dev-pc.svg" alt=""></span>
       <span class="peer-text"><strong>${esc(p.name)}</strong><small>${esc(describeStreams(p.streams) || p.addrs.join(', '))}</small></span>
       ${last ? '<span class="peer-tag">Last used</span>' : ''}`;
     b.onclick = () => {
@@ -399,7 +407,7 @@ function begin(kind) {
   $('sessionView').hidden = false;
   $('pinBox').hidden = $('phoneBox').hidden = true;
   $('liveGrid').hidden = true;
-  $('peerAvatar').innerHTML = icon(kind === 'phone' ? 'phone' : 'monitor');
+  $('peerAvatar').innerHTML = `<img src="art/${kind === 'phone' ? 'dev-phone' : 'dev-pc'}.svg" alt="">`;
   for (const k of KINDS) {
     routes[k].querySelector('.route-live').hidden = true;
     routes[k].classList.remove('muted');
@@ -719,7 +727,7 @@ $('newSecretsBtn').onclick = () => {
 
 function renderStartupNote() {
   const n = $('startupNote');
-  if (settings.startup === 'connect' && !settings.recent) n.textContent = 'Connect to a PC once; Crosswire then reconnects to it at start-up.';
+  if (settings.startup === 'connect' && !settings.recent) n.textContent = 'Connect to the other PC once; Crosswire then reconnects to it at start-up.';
   else if (settings.startup === 'connect' && settings.recent) n.textContent = `Reconnects to ${settings.recent.name}. For this to keep working, turn on "Keep the same PIN" on ${settings.recent.name}.`;
   else if (settings.startup === 'listen' && !settings.keepPin) n.textContent = 'Tip: turn on "Keep the same PIN" so the other PC can reconnect without you.';
   else if (settings.startup === 'phone' && !settings.keepCode) n.textContent = 'Tip: turn on "Keep the same phone code" so the phone can reconnect with one tap.';

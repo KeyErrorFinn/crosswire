@@ -7,7 +7,7 @@ messages are authenticated with the pairing code (`crates/crosswire-core/src/pho
    the page and the PC code in different states in one pull request.
 2. **Don't weaken the pairing.** Nothing is accepted before a message with a valid HMAC; the MAC covers direction,
    nonce, sequence number and the JSON (the DTLS fingerprints included). A change here needs an issue first.
-3. **Interface.** Keep to `phone-web/style.css`: flat, hairline dividers, small radii, direction colours. Check a
+3. **Interface.** Keep to `phone-web/style.css` and the art in `phone-web/art` ([ART.md](../ART.md)). Check a
    narrow screen (about 360 px) and landscape.
 4. **Run the real thing.** Build the client and run the stress test, which pairs Edge (fake devices) against the real PC
    code several times and fails unless every round delivers sound and picture:

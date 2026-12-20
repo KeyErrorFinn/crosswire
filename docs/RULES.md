@@ -42,9 +42,10 @@ any of these needs a migration for the old name in `src-tauri/installer-hooks.ns
 
 ## Interface
 
-- One flat design language: warm greys, orange for sending, steel blue for receiving, hairline dividers, small
-  radii, monospace for readings. No gradients, glows, glassmorphism, emoji as icons, or decorative card grids
-  ([DOS-AND-DONTS](DOS-AND-DONTS.md)).
+- One studio-hardware design language ([ART.md](ART.md)): flat sticker-style SVG drawings, amber for the main
+  action and selection, orange and an outgoing arrow for sending, steel blue and an incoming arrow for receiving, dark
+  displays with monospace for readings. No photo-like or painterly pictures, glows, glass effects, violet or cyan
+  gradients, emoji as icons or tracked capitals ([DOS-AND-DONTS](DOS-AND-DONTS.md)).
 - All artwork is original. Say where new art came from in the pull request (drawn by you, generated and with which
   tool).
 
