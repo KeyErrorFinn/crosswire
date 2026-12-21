@@ -59,6 +59,7 @@ fn main() -> anyhow::Result<()> {
         },
         |w| eprintln!("camera warning: {w}"),
         move |e| *e2.lock().unwrap() = Some(format!("{e:#}")),
+        || false,
     );
     std::thread::sleep(Duration::from_secs(4));
     let (n, luma, fw, fh) = *stats.lock().unwrap();

@@ -14,8 +14,13 @@
 //!
 //! The DLL must be registered once, as administrator, under `HKLM\SOFTWARE\Classes\CLSID\{CLSID}`
 //! (see `scripts/install-vcam.ps1`).
+//!
+//! On Windows 10, which has no virtual camera API, the same DLL also holds a DirectShow capture filter (see [`dshow`]),
+//! registered with `regsvr32`. It runs inside each camera app and reads a section the app creates in the session.
 
 #![allow(non_snake_case)]
+
+pub mod dshow;
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -35,8 +40,8 @@ use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
 use windows::Win32::System::Memory::{
-    CreateFileMappingW, MapViewOfFile, VirtualQuery, FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_BASIC_INFORMATION,
-    PAGE_READWRITE,
+    CreateFileMappingW, MapViewOfFile, OpenFileMappingW, VirtualQuery, FILE_MAP_READ, FILE_MAP_WRITE,
+    MEMORY_BASIC_INFORMATION, PAGE_READWRITE,
 };
 
 /// CLSID of the media source. Keep in sync with `crosswire_core::vcam::CLSID` and the install script.
@@ -50,7 +55,7 @@ const MAX_FRAME_BYTES: usize = 1920 * 1080 * 3 / 2;
 const MAGIC: u32 = 0x4356_5743; // "CWVC"
 const LOG_PATH: &str = "C:\\ProgramData\\KeyErrorFinn\\Crosswire\\vcam.log";
 
-fn log(msg: &str) {
+pub(crate) fn log(msg: &str) {
     // Best effort. Prefer the folder the install script prepared; otherwise the process' temp folder.
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -76,9 +81,15 @@ fn log(msg: &str) {
 
 const SHM_NAME: &str = "Global\\KeyErrorFinn.CrosswireVCam";
 
-/// Section name. Tests override it (creating `Global\` objects needs a privilege that only services have).
-fn shm_name() -> windows::core::HSTRING {
-    windows::core::HSTRING::from(std::env::var("CROSSWIRE_VCAM_SHM").unwrap_or_else(|_| SHM_NAME.to_string()))
+/// Section name: the Windows 11 source's (made by the Frame Server) or the Windows 10 filter's (in the session). Tests
+/// override them (creating `Global\` objects needs a privilege that only services have).
+fn shm_name(local: bool) -> windows::core::HSTRING {
+    let (var, default) = if local {
+        ("CROSSWIRE_DSHOW_SHM", dshow::LOCAL_SHM_NAME)
+    } else {
+        ("CROSSWIRE_VCAM_SHM", SHM_NAME)
+    };
+    windows::core::HSTRING::from(std::env::var(var).unwrap_or_else(|_| default.to_string()))
 }
 const SHM_HEADER: usize = 32;
 const SHM_SIZE: usize = SHM_HEADER + MAX_FRAME_BYTES;
@@ -96,8 +107,8 @@ impl Shm {
         unsafe { &*(self.base.add(i * 4) as *const AtomicU32) }
     }
 
-    /// Create (or open, if another instance already did) the section.
-    fn open() -> Option<Shm> {
+    /// Create (or open, if another instance or the app already did) the section.
+    fn open(local: bool) -> Option<Shm> {
         unsafe {
             // Creator (LocalService), SYSTEM and admins full control; any signed-in user may feed frames.
             // The low integrity label lets sandboxed apps write too.
@@ -113,19 +124,28 @@ impl Shm {
                 lpSecurityDescriptor: psd.0,
                 bInheritHandle: BOOL(0),
             };
-            let h = match CreateFileMappingW(
-                INVALID_HANDLE_VALUE,
-                Some(&sa),
-                PAGE_READWRITE,
-                0,
-                SHM_SIZE as u32,
-                &shm_name(),
-            ) {
+            // Open first: creating an existing section asks for full access, which only its creator's kind gets
+            // (the Windows 10 section may have been made by the app, as a plain user).
+            let name = shm_name(local);
+            let open = || OpenFileMappingW((FILE_MAP_READ | FILE_MAP_WRITE).0, false, &name);
+            let h = match open() {
                 Ok(h) => h,
-                Err(e) => {
-                    log(&format!("CreateFileMappingW failed: {e}"));
-                    return None;
-                }
+                Err(_) => match CreateFileMappingW(
+                    INVALID_HANDLE_VALUE,
+                    Some(&sa),
+                    PAGE_READWRITE,
+                    0,
+                    SHM_SIZE as u32,
+                    &name,
+                )
+                .or_else(|_| open())
+                {
+                    Ok(h) => h,
+                    Err(e) => {
+                        log(&format!("CreateFileMappingW failed: {e}"));
+                        return None;
+                    }
+                },
             };
             // Map the whole section, whatever its size.
             let view = MapViewOfFile(h, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 0);
@@ -167,15 +187,28 @@ struct FeedState {
     scaled: Option<Frame>,
 }
 
-struct Feed {
+pub(crate) struct Feed {
+    /// The Windows 10 filter's section (in the session) rather than the Windows 11 source's.
+    local: bool,
     st: Mutex<FeedState>,
 }
 
 static FEED: OnceLock<Arc<Feed>> = OnceLock::new();
+static FEED_LOCAL: OnceLock<Arc<Feed>> = OnceLock::new();
 
 fn feed() -> Arc<Feed> {
-    FEED.get_or_init(|| {
+    FEED.get_or_init(|| Feed::new(false)).clone()
+}
+
+/// The Windows 10 filter's feed.
+pub(crate) fn feed_local() -> Arc<Feed> {
+    FEED_LOCAL.get_or_init(|| Feed::new(true)).clone()
+}
+
+impl Feed {
+    fn new(local: bool) -> Arc<Feed> {
         Arc::new(Feed {
+            local,
             st: Mutex::new(FeedState {
                 shm: None,
                 tried: 0,
@@ -185,18 +218,15 @@ fn feed() -> Arc<Feed> {
                 scaled: None,
             }),
         })
-    })
-    .clone()
-}
+    }
 
-impl Feed {
     /// The picture to show right now, `width` x `height`.
-    fn current(&self, width: u32, height: u32) -> Arc<Vec<u8>> {
+    pub(crate) fn current(&self, width: u32, height: u32) -> Arc<Vec<u8>> {
         let mut st = self.st.lock().unwrap();
         if st.shm.is_none() {
             // Retry about once a second: creating the section can fail early in the service's life.
             if st.tried.is_multiple_of(30) {
-                st.shm = Shm::open();
+                st.shm = Shm::open(self.local);
             }
             st.tried = st.tried.wrapping_add(1);
         }
@@ -1006,7 +1036,29 @@ impl IClassFactory_Impl for Factory_Impl {
     }
 }
 
-/// COM entry point: hands out the class factory for [`CLSID_VCAM`].
+/// Class factory of the Windows 10 DirectShow filter.
+#[implement(IClassFactory)]
+struct DshowFactory;
+
+impl IClassFactory_Impl for DshowFactory_Impl {
+    fn CreateInstance(&self, punkouter: Ref<IUnknown>, riid: *const GUID, ppvobject: *mut *mut c_void) -> Result<()> {
+        unsafe {
+            if ppvobject.is_null() || riid.is_null() {
+                return Err(E_POINTER.into());
+            }
+            *ppvobject = std::ptr::null_mut();
+            if punkouter.is_some() {
+                return Err(CLASS_E_NOAGGREGATION.into());
+            }
+            dshow::Filter::create()?.query(riid, ppvobject).ok()
+        }
+    }
+    fn LockServer(&self, _flock: BOOL) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// COM entry point: hands out the class factory for [`CLSID_VCAM`] (Windows 11) or [`dshow::CLSID_DSHOW`] (Windows 10).
 ///
 /// # Safety
 ///
@@ -1021,10 +1073,13 @@ pub unsafe extern "system" fn DllGetClassObject(
     if rclsid.is_null() || riid.is_null() || ppv.is_null() {
         return E_POINTER;
     }
-    if *rclsid != CLSID_VCAM {
+    let f: IClassFactory = if *rclsid == CLSID_VCAM {
+        Factory.into()
+    } else if *rclsid == dshow::CLSID_DSHOW {
+        DshowFactory.into()
+    } else {
         return CLASS_E_CLASSNOTAVAILABLE;
-    }
-    let f: IClassFactory = Factory.into();
+    };
     let hr = f.query(riid, ppv);
     if hr.is_err() {
         *ppv = std::ptr::null_mut();
@@ -1036,4 +1091,51 @@ pub unsafe extern "system" fn DllGetClassObject(
 #[no_mangle]
 pub extern "system" fn DllCanUnloadNow() -> HRESULT {
     S_FALSE // stay loaded for the life of the process
+}
+
+/// The full path of this DLL.
+fn own_path() -> Option<String> {
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::System::LibraryLoader::{
+        GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    };
+    let mut module = HMODULE::default();
+    let mut buf = [0u16; 1024];
+    // SAFETY: the address is a function in this DLL; the buffer and its length match.
+    unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            PCWSTR(own_path as *const u16),
+            &mut module,
+        )
+        .ok()?;
+        let n = GetModuleFileNameW(Some(module), &mut buf) as usize;
+        (n > 0 && n < buf.len()).then(|| String::from_utf16_lossy(&buf[..n]))
+    }
+}
+
+/// `regsvr32 crosswire_vcam.dll`: registers the Windows 10 DirectShow filter (the Windows 11 source is registered by
+/// the installer's registry entries, and needs no filter registration).
+#[no_mangle]
+pub extern "system" fn DllRegisterServer() -> HRESULT {
+    let Some(path) = own_path() else {
+        return windows::Win32::Foundation::E_FAIL;
+    };
+    match dshow::register(&path) {
+        Ok(()) => S_OK,
+        Err(e) => {
+            log(&format!("dshow: registration failed: {e}"));
+            e.code()
+        }
+    }
+}
+
+/// `regsvr32 /u crosswire_vcam.dll`.
+#[no_mangle]
+pub extern "system" fn DllUnregisterServer() -> HRESULT {
+    match dshow::unregister() {
+        Ok(()) => S_OK,
+        Err(e) => e.code(),
+    }
 }

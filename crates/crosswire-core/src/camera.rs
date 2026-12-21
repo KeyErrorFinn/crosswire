@@ -6,12 +6,13 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use tracing::info;
 
 use crate::device::DeviceSlot;
-use crate::video::{ColorInfo, Matrix};
+use crate::video::{ColorInfo, Matrix, CANONICAL};
 use serde::Serialize;
 use windows::core::{GUID, PWSTR};
 use windows::Win32::Media::MediaFoundation::*;
@@ -162,7 +163,12 @@ impl Drop for CameraThread {
 ///
 /// Choosing another camera in `device` while it runs switches to it; if that one will not open, it goes
 /// back to the last camera that worked and says so through `on_warn`.
-pub fn spawn_camera<F, W, E>(
+///
+/// While `off()` is true the camera is closed (its light goes out and another connection or app can use it)
+/// and black frames keep the stream going. When it turns false the camera opens again; if it is busy, black
+/// frames continue and it is tried again every half second.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_camera<F, W, E, O>(
     device: Arc<DeviceSlot>,
     width: u32,
     height: u32,
@@ -170,11 +176,13 @@ pub fn spawn_camera<F, W, E>(
     mut on_frame: F,
     on_warn: W,
     on_error: E,
+    off: O,
 ) -> CameraThread
 where
     F: FnMut(&Frame) + Send + 'static,
     W: Fn(String) + Send + 'static,
     E: FnOnce(anyhow::Error) + Send + 'static,
+    O: Fn() -> bool + Send + 'static,
 {
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
@@ -183,10 +191,26 @@ where
         .spawn(move || {
             // The last camera that opened, to go back to if a newly chosen one will not.
             let mut good: Option<Option<String>> = None;
+            // The size the camera delivered last, for the black frames while it is closed.
+            let mut size = (width, height);
+            // Being opened again after it was off: if it will not open (another connection lets go of it a moment
+            // later, or another app has it), the stream stays black and it is retried instead of ending the session.
+            let mut reopening = false;
+            let mut busy: Option<(Instant, bool)> = None; // since when, and whether the user was told
             loop {
+                if off() || busy.is_some() {
+                    let wait = (!off()).then_some(Duration::from_millis(500));
+                    if !black_frames(size, fps, &stop2, &off, wait, &mut on_frame) {
+                        return;
+                    }
+                    reopening = true;
+                    if off() {
+                        continue;
+                    }
+                }
                 let (device_id, generation) = device.get();
                 let mut opened = false;
-                let switched = || device.generation() != generation;
+                let switched = || device.generation() != generation || off();
                 let result = capture_loop(
                     device_id.clone(),
                     width,
@@ -195,14 +219,17 @@ where
                     &stop2,
                     &switched,
                     &mut opened,
+                    &mut size,
                     &mut on_frame,
                     &on_warn,
                 );
                 if opened {
                     good = Some(device_id.clone());
+                    reopening = false;
+                    busy = None;
                 }
                 match result {
-                    Ok(true) => continue, // another camera was chosen
+                    Ok(true) => continue, // another camera was chosen, or the camera was switched off
                     Ok(false) => return,
                     Err(e) => {
                         if stop2.load(Ordering::SeqCst) {
@@ -213,6 +240,14 @@ where
                                 "Could not open that camera ({e:#}); went back to the previous one."
                             ));
                             device.revert(generation, prev);
+                            continue;
+                        }
+                        if reopening && !opened {
+                            let (since, told) = busy.get_or_insert((Instant::now(), false));
+                            if !*told && since.elapsed() >= BUSY_WARNING {
+                                *told = true;
+                                on_warn(format!("The camera is busy ({e:#}); sending black until it is free."));
+                            }
                             continue;
                         }
                         on_error(e);
@@ -228,7 +263,54 @@ where
     }
 }
 
-/// Runs until stopped (`Ok(false)`) or until another camera is chosen (`Ok(true)`).
+/// How long the camera may stay busy after being switched back on before the user is told.
+const BUSY_WARNING: Duration = Duration::from_secs(3);
+
+/// Black frames at `fps` (BT.709 limited range, so no conversion) until `off()` turns false, `wait` has passed,
+/// or the thread is stopped (returns false then).
+fn black_frames(
+    (w, h): (u32, u32),
+    fps: u32,
+    stop: &AtomicBool,
+    off: &dyn Fn() -> bool,
+    wait: Option<Duration>,
+    on_frame: &mut dyn FnMut(&Frame),
+) -> bool {
+    let luma = (w * h) as usize;
+    let mut black = vec![16u8; luma];
+    black.resize(luma * 3 / 2, 128);
+    let period = Duration::from_secs_f64(1.0 / fps.max(1) as f64);
+    let started = Instant::now();
+    let mut next = started;
+    let mut n = 0i64;
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return false;
+        }
+        match wait {
+            Some(wait) if started.elapsed() >= wait => return true,
+            None if !off() => return true,
+            _ => {}
+        }
+        on_frame(&Frame {
+            width: w,
+            height: h,
+            nv12: &black,
+            timestamp_100ns: n * period.as_nanos() as i64 / 100,
+            color: CANONICAL,
+        });
+        n += 1;
+        next += period;
+        let now = Instant::now();
+        if next > now {
+            std::thread::sleep(next - now);
+        } else {
+            next = now;
+        }
+    }
+}
+
+/// Runs until stopped (`Ok(false)`) or until another camera is chosen or the camera is switched off (`Ok(true)`).
 #[allow(clippy::too_many_arguments)]
 fn capture_loop(
     device_id: Option<String>,
@@ -238,6 +320,7 @@ fn capture_loop(
     stop: &AtomicBool,
     switched: &dyn Fn() -> bool,
     opened: &mut bool,
+    size: &mut (u32, u32),
     on_frame: &mut dyn FnMut(&Frame),
     on_warn: &dyn Fn(String),
 ) -> Result<bool> {
@@ -288,6 +371,7 @@ fn capture_loop(
         let actual = reader.GetCurrentMediaType(stream)?;
         *opened = true;
         let (w, h) = unpack(actual.GetUINT64(&MF_MT_FRAME_SIZE)?);
+        *size = (w, h);
         let expected = (w * h * 3 / 2) as usize;
         // What colour format does the camera really deliver? Wrong assumptions here show up as tints.
         let matrix_attr = actual.GetUINT32(&MF_MT_YUV_MATRIX).unwrap_or(0);

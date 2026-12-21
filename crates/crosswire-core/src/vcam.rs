@@ -1,10 +1,13 @@
 //! Client side of the Windows virtual camera.
 //!
-//! * [`is_installed`] checks that the `crosswire_vcam.dll` media source is registered (one-time admin step,
-//!   `scripts/install-vcam.ps1`).
-//! * [`VirtualCamera`] creates the camera with `MFCreateVirtualCamera` for as long as the object lives.
-//! * [`Feeder`] pushes NV12 frames to the source DLL (running inside the Windows Frame Server) through
-//!   shared memory at their own size (up to 1920x1080); the DLL scales them to the size the camera app picked.
+//! * [`is_installed`] checks that `crosswire_vcam.dll` is registered (the installer does it): on Windows 11 its media
+//!   source, on Windows 10 its DirectShow filter.
+//! * [`VirtualCamera`] creates the camera with `MFCreateVirtualCamera` for as long as the object lives (Windows 11).
+//!   On Windows 10 there is nothing to create: the registered DirectShow filter is listed by apps all the time.
+//! * [`Feeder`] pushes NV12 frames to the DLL through shared memory at their own size (up to 1920x1080); the DLL
+//!   scales them to the size the camera app picked. On Windows 11 the DLL runs inside the Windows Frame Server and
+//!   creates the section ([`SHM_NAME`]); on Windows 10 it runs inside the camera app, and the section lives in the
+//!   signed-in session ([`LOCAL_SHM_NAME`]), created by whichever side comes first.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -22,6 +25,12 @@ use windows::Win32::System::Registry::{
 /// Must match `crosswire_vcam::CLSID_VCAM`.
 pub const CLSID: &str = "{5B7C2E6A-3F1D-4C8B-9A52-6D0E1F4B7A31}";
 pub const SHM_NAME: &str = "Global\\KeyErrorFinn.CrosswireVCam";
+/// Must match `crosswire_vcam::dshow::CLSID_DSHOW`: the Windows 10 DirectShow filter.
+pub const DSHOW_CLSID: &str = "{FC44A3E8-216A-45A8-AEAA-34A91D598A82}";
+/// Must match `crosswire_vcam::dshow::LOCAL_SHM_NAME`.
+pub const LOCAL_SHM_NAME: &str = "Local\\KeyErrorFinn.CrosswireCam";
+/// First Windows 11 build ([V] 22000); `MFCreateVirtualCamera` needs it.
+const WINDOWS_11_BUILD: u32 = 22000;
 /// Largest frame the DLL takes; bigger ones are scaled down to it.
 pub const MAX_WIDTH: u32 = 1920;
 pub const MAX_HEIGHT: u32 = 1080;
@@ -32,9 +41,51 @@ const OLD_HEIGHT: u32 = 720;
 pub const CAMERA_NAME: &str = "Crosswire Camera";
 const MAGIC: u32 = 0x4356_5743;
 
-/// Is the media source registered on this PC?
+/// Is the virtual camera this Windows version uses registered on this PC?
 pub fn is_installed() -> bool {
-    let key = format!("SOFTWARE\\Classes\\CLSID\\{CLSID}\\InprocServer32");
+    if uses_dshow() {
+        true
+    } else {
+        windows_build() >= WINDOWS_11_BUILD && registered(CLSID)
+    }
+}
+
+/// Windows 10 with the DirectShow filter registered: feed the filter instead of creating a Windows 11 virtual camera.
+pub fn uses_dshow() -> bool {
+    windows_build() < WINDOWS_11_BUILD && registered(DSHOW_CLSID)
+}
+
+/// Windows build number (`CurrentBuildNumber`, [V] a string value), or `u32::MAX` if it can't be read (then the
+/// Windows 11 path is tried and reports its own error).
+pub fn windows_build() -> u32 {
+    use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
+    let mut buf = [0u16; 32];
+    let mut len = std::mem::size_of_val(&buf) as u32;
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            windows::core::w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+            windows::core::w!("CurrentBuildNumber"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut len),
+        )
+    };
+    if r != ERROR_SUCCESS {
+        return u32::MAX;
+    }
+    let n = (len as usize / 2).min(buf.len());
+    String::from_utf16_lossy(&buf[..n])
+        .trim_end_matches('\0')
+        .trim()
+        .parse()
+        .unwrap_or(u32::MAX)
+}
+
+/// Is this COM class registered machine-wide?
+fn registered(clsid: &str) -> bool {
+    let key = format!("SOFTWARE\\Classes\\CLSID\\{clsid}\\InprocServer32");
     unsafe {
         let mut h = HKEY::default();
         let r = RegOpenKeyExW(
@@ -53,15 +104,19 @@ pub fn is_installed() -> bool {
     }
 }
 
-/// A registered virtual camera ("Crosswire Camera") that exists while this value is alive.
+/// A registered virtual camera ("Crosswire Camera") that exists while this value is alive. On Windows 10 (DirectShow
+/// filter) it holds nothing.
 pub struct VirtualCamera {
-    cam: IMFVirtualCamera,
+    cam: Option<IMFVirtualCamera>,
 }
 
 impl VirtualCamera {
     pub fn start(friendly_name: &str) -> Result<Self> {
+        if uses_dshow() {
+            return Ok(Self { cam: None });
+        }
         if !is_installed() {
-            bail!("The virtual camera is not installed on this PC (run scripts\\install-vcam.ps1 as administrator).");
+            bail!("The virtual camera is not installed on this PC. Reinstall Crosswire with its installer.");
         }
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -76,16 +131,18 @@ impl VirtualCamera {
             )
             .context("Windows refused to create the virtual camera (it needs Windows 11)")?;
             cam.Start(None).context("Could not start the virtual camera")?;
-            Ok(Self { cam })
+            Ok(Self { cam: Some(cam) })
         }
     }
 }
 
 impl Drop for VirtualCamera {
     fn drop(&mut self) {
-        unsafe {
-            let _ = self.cam.Remove();
-            let _ = self.cam.Shutdown();
+        if let Some(cam) = &self.cam {
+            unsafe {
+                let _ = cam.Remove();
+                let _ = cam.Shutdown();
+            }
         }
     }
 }
@@ -111,6 +168,11 @@ impl Default for Feeder {
 impl Feeder {
     /// `on_status` is told in plain words when the connection to the camera service changes.
     pub fn new(on_status: impl Fn(String) + Send + 'static) -> Self {
+        Self::with_target(uses_dshow(), on_status)
+    }
+
+    /// `local`: feed the Windows 10 DirectShow filter's section instead of the Windows 11 source's.
+    pub fn with_target(local: bool, on_status: impl Fn(String) + Send + 'static) -> Self {
         let shared = Arc::new(FeedShared {
             slot: Mutex::new(None),
             cv: Condvar::new(),
@@ -119,7 +181,7 @@ impl Feeder {
         let s2 = shared.clone();
         let worker = std::thread::Builder::new()
             .name("vcam-feeder".into())
-            .spawn(move || feeder_loop(s2, on_status))
+            .spawn(move || feeder_loop(s2, local, on_status))
             .ok();
         Self { shared, worker }
     }
@@ -151,7 +213,7 @@ impl Drop for Feeder {
     }
 }
 
-/// The shared-memory section the source DLL creates (layout documented in `crosswire-vcam`).
+/// The shared-memory section the DLL reads (layout documented in `crosswire-vcam`).
 struct Mapping {
     base: *mut u8,
     /// Bytes available for the frame.
@@ -160,18 +222,65 @@ struct Mapping {
 
 const SHM_HEADER: usize = 32;
 
+/// Section size the Windows 10 filter and we create: header plus one 1920x1080 NV12 frame (same as the DLL's).
+const LOCAL_SHM_SIZE: usize = SHM_HEADER + (MAX_WIDTH * MAX_HEIGHT * 3 / 2) as usize;
+
 impl Mapping {
-    fn open() -> std::io::Result<Mapping> {
-        use windows::Win32::System::Memory::{
-            MapViewOfFile, OpenFileMappingW, VirtualQuery, FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_BASIC_INFORMATION,
+    /// Open the Windows 11 source's section (`local == false`; it exists once the Frame Server loaded the source), or
+    /// open or create the Windows 10 filter's (`local`). The second value says whether the section already existed.
+    fn open(local: bool) -> std::io::Result<(Mapping, bool)> {
+        use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, INVALID_HANDLE_VALUE};
+        use windows::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
         };
+        use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+        use windows::Win32::System::Memory::{
+            CreateFileMappingW, MapViewOfFile, OpenFileMappingW, VirtualQuery, FILE_MAP_READ, FILE_MAP_WRITE,
+            MEMORY_BASIC_INFORMATION, PAGE_READWRITE,
+        };
+        let os_err = |e: windows::core::Error| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF);
+        let (var, default) = if local {
+            ("CROSSWIRE_DSHOW_SHM", LOCAL_SHM_NAME)
+        } else {
+            ("CROSSWIRE_VCAM_SHM", SHM_NAME)
+        };
+        let name = HSTRING::from(std::env::var(var).unwrap_or_else(|_| default.to_string()));
         unsafe {
-            let h = OpenFileMappingW(
-                (FILE_MAP_READ | FILE_MAP_WRITE).0,
-                false,
-                &HSTRING::from(std::env::var("CROSSWIRE_VCAM_SHM").unwrap_or_else(|_| SHM_NAME.to_string())),
-            )
-            .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))?;
+            let open = || OpenFileMappingW((FILE_MAP_READ | FILE_MAP_WRITE).0, false, &name);
+            // Open first: creating an existing section asks for full access, which the security below doesn't give a
+            // plain user. Only if there is none yet (the filter isn't loaded), create it (Windows 10).
+            let (h, existed) = match open() {
+                Ok(h) => (h, true),
+                Err(e) if !local => return Err(os_err(e)),
+                Err(_) => {
+                    // Same security as the DLL gives it: any signed-in user, and sandboxed (low integrity) camera apps.
+                    let mut psd = PSECURITY_DESCRIPTOR::default();
+                    ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                        windows::core::w!("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;LS)(A;;GRGW;;;AU)S:(ML;;NW;;;LW)"),
+                        SDDL_REVISION_1,
+                        &mut psd,
+                        None,
+                    )
+                    .map_err(os_err)?;
+                    let sa = SECURITY_ATTRIBUTES {
+                        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                        lpSecurityDescriptor: psd.0,
+                        bInheritHandle: false.into(),
+                    };
+                    match CreateFileMappingW(
+                        INVALID_HANDLE_VALUE,
+                        Some(&sa),
+                        PAGE_READWRITE,
+                        0,
+                        LOCAL_SHM_SIZE as u32,
+                        &name,
+                    ) {
+                        Ok(h) => (h, GetLastError() == ERROR_ALREADY_EXISTS),
+                        // The filter made it in the meantime.
+                        Err(_) => (open().map_err(os_err)?, true),
+                    }
+                }
+            };
             // The whole section: its size tells a current DLL from an older one.
             let view = MapViewOfFile(h, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 0);
             if view.Value.is_null() {
@@ -186,10 +295,13 @@ impl Mapping {
             {
                 return Err(std::io::Error::last_os_error());
             }
-            Ok(Mapping {
-                base: view.Value as *mut u8,
-                capacity: info.RegionSize.saturating_sub(SHM_HEADER),
-            })
+            Ok((
+                Mapping {
+                    base: view.Value as *mut u8,
+                    capacity: info.RegionSize.saturating_sub(SHM_HEADER),
+                },
+                existed,
+            ))
         }
     }
     fn word(&self, i: usize) -> &std::sync::atomic::AtomicU32 {
@@ -218,7 +330,7 @@ impl Mapping {
     }
 }
 
-fn feeder_loop(shared: Arc<FeedShared>, on_status: impl Fn(String)) {
+fn feeder_loop(shared: Arc<FeedShared>, local: bool, on_status: impl Fn(String)) {
     let mut map: Option<Mapping> = None;
     let mut scaled = Vec::new();
     let mut last_try: Option<Instant> = None;
@@ -247,15 +359,21 @@ fn feeder_loop(shared: Arc<FeedShared>, on_status: impl Fn(String)) {
                 continue;
             }
             last_try = Some(Instant::now());
-            match Mapping::open() {
-                Ok(m) => {
+            match Mapping::open(local) {
+                Ok((m, existed)) => {
                     ticks = m.reader_ticks();
                     ticks_changed = Instant::now();
                     reading = None;
                     map = Some(m);
                     last_err = None;
                     waiting_told = false;
-                    on_status("Virtual camera: connected to the Windows camera service.".into());
+                    on_status(if !local {
+                        "Virtual camera: connected to the Windows camera service.".into()
+                    } else if existed {
+                        "Virtual camera: connected to the app showing \"Crosswire Camera\".".into()
+                    } else {
+                        "Virtual camera: ready. Pick \"Crosswire Camera\" in Zoom, Teams, a browser...".into()
+                    });
                 }
                 Err(e) => {
                     let code = e.raw_os_error();
@@ -424,7 +542,8 @@ mod tests {
                 .unwrap();
                 let view = MapViewOfFile(h, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, size);
                 std::env::set_var("CROSSWIRE_VCAM_SHM", name);
-                let m = Mapping::open().expect("open");
+                let (m, existed) = Mapping::open(false).expect("open");
+                assert!(existed);
                 assert_eq!(m.any_size(), any, "{name}");
                 let (w, h) = target_size(640, 480, m.any_size());
                 let frame = vec![77u8; (w * h * 3 / 2) as usize];
@@ -440,5 +559,25 @@ mod tests {
                 assert_eq!(*base.add(SHM_HEADER + frame.len() - 1), 77);
             }
         }
+    }
+
+    /// Windows 10: the app creates the filter's section when the filter hasn't yet, and opens it when it has.
+    #[test]
+    fn windows_10_section_is_created_or_joined() {
+        std::env::set_var("CROSSWIRE_DSHOW_SHM", "Local\\CrosswireCoreTestDshow");
+        let (first, existed) = Mapping::open(true).expect("create");
+        assert!(!existed);
+        assert!(first.any_size());
+        let (second, existed) = Mapping::open(true).expect("open");
+        assert!(existed);
+        first.write(640, 480, &vec![5u8; 640 * 480 * 3 / 2]);
+        assert_eq!(second.word(2).load(Ordering::Relaxed), 640);
+        assert_eq!(second.word(0).load(Ordering::Relaxed), MAGIC);
+    }
+
+    #[test]
+    fn reads_the_windows_build() {
+        let build = windows_build();
+        assert!((10240..100_000).contains(&build), "build {build}");
     }
 }

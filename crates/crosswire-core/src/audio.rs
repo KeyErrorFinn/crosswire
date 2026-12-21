@@ -570,6 +570,56 @@ pub fn list_audio_apps() -> Result<Vec<AppInfo>> {
     Ok(apps)
 }
 
+/// Apps recording right now from an input device whose name contains `device_name` (case ignored), for
+/// example "CABLE Output": shows that the sound Crosswire plays into the matching virtual cable reaches an
+/// app. Crosswire itself is left out.
+pub fn list_recording_apps(device_name: &str) -> Result<Vec<AppInfo>> {
+    let _ = initialize_mta();
+    let enumerator = DeviceEnumerator::new().map_err(|e| anyhow!("enumerator: {e}"))?;
+    let coll = enumerator
+        .get_device_collection(Direction::Capture)
+        .map_err(|e| anyhow!("collection: {e}"))?;
+    let wanted = device_name.to_lowercase();
+    let own = std::process::id();
+    let mut apps: Vec<AppInfo> = Vec::new();
+    for dev in &coll {
+        let Ok(dev) = dev else { continue };
+        let name = dev.get_friendlyname().unwrap_or_default().to_lowercase();
+        if wanted.is_empty() || !name.contains(&wanted) {
+            continue;
+        }
+        let Ok(manager) = dev.get_iaudiosessionmanager() else {
+            continue;
+        };
+        let Ok(sessions) = manager.get_audiosessionenumerator() else {
+            continue;
+        };
+        for session in &sessions {
+            let Ok(session) = session else { continue };
+            if !matches!(session.get_state(), Ok(wasapi::SessionState::Active)) {
+                continue;
+            }
+            let Ok(pid) = session.get_process_id() else { continue };
+            if pid == 0 || pid == own {
+                continue;
+            }
+            let Some(exe) = process_exe(pid) else { continue };
+            let id = format!("{APP_PREFIX}{}", exe.to_lowercase());
+            if apps.iter().any(|a| a.id == id) {
+                continue;
+            }
+            let name = session
+                .get_display_name()
+                .ok()
+                .filter(|n| !n.is_empty() && !n.starts_with('@'))
+                .unwrap_or_else(|| app_display_name(&exe));
+            apps.push(AppInfo { id, name, active: true });
+        }
+    }
+    apps.sort_by_key(|a| a.name.to_lowercase());
+    Ok(apps)
+}
+
 /// "spotify.exe" -> "Spotify": what to call an app that does not name its audio session.
 pub fn app_display_name(exe: &str) -> String {
     let stem = exe.rsplit(['\\', '/']).next().unwrap_or(exe);
@@ -585,7 +635,7 @@ pub fn app_display_name(exe: &str) -> String {
 }
 
 /// File name of a process's exe ("Spotify.exe"), if it can be read.
-fn process_exe(pid: u32) -> Option<String> {
+pub(crate) fn process_exe(pid: u32) -> Option<String> {
     use windows::core::PWSTR;
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{

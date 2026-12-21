@@ -61,6 +61,10 @@ const UNDERRUN_BOOST_MS: f64 = 8.0;
 /// Enough to ride out the pauses of a busy Wi-Fi network or a VM that is short of CPU.
 const SMOOTH_FLOOR_MS: f64 = 60.0;
 const SMOOTH_MARGIN_MS: f64 = 15.0;
+/// Most extra delay [`Playout::set_extra_delay_ms`] accepts.
+pub const MAX_EXTRA_MS: f64 = 300.0;
+/// Changes of the extra delay larger than this are made at once rather than by the slow drift correction.
+const EXTRA_STEP_MS: f64 = 15.0;
 
 /// Arrival-time spread of the pushed audio: how late each block came compared with the
 /// audio clock, as the range (latest minus earliest) over a sliding window.
@@ -127,6 +131,8 @@ pub struct Playout {
     target: f64,
     /// Trade delay for fewer dropouts (see [`Playout::set_smooth`]).
     smooth: bool,
+    /// Held back on purpose on top of what the network needs, in ms (see [`Playout::set_extra_delay_ms`]).
+    extra_ms: f64,
 }
 
 impl Playout {
@@ -148,6 +154,7 @@ impl Playout {
             boost_at: None,
             target,
             smooth: false,
+            extra_ms: 0.0,
         }
     }
 
@@ -155,6 +162,33 @@ impl Playout {
     /// Low delay (the default): keep only what the measured jitter needs.
     pub fn set_smooth(&mut self, smooth: bool) {
         self.smooth = smooth;
+    }
+
+    /// Hold the audio back by `ms` more than the network needs (lip sync with a slower video stream). A big change
+    /// is made at once, by playing a moment of silence or skipping a moment of audio, so the sound doesn't
+    /// take seconds to line up; small ones go through the gentle speed correction.
+    pub fn set_extra_delay_ms(&mut self, ms: f32) {
+        let ms = (ms as f64).clamp(0.0, MAX_EXTRA_MS);
+        let diff = ms - self.extra_ms;
+        self.extra_ms = ms;
+        let frames = (diff.abs() * SAMPLE_RATE as f64 / 1000.0) as usize;
+        if diff > EXTRA_STEP_MS && self.playing {
+            for _ in 0..frames {
+                self.q.push_front([0.0; CHANNELS]);
+            }
+            self.fill_avg += frames as f64;
+        } else if diff < -EXTRA_STEP_MS {
+            let drop = frames.min(self.q.len().saturating_sub(2));
+            self.q.drain(..drop);
+            self.pos = 0.0;
+            self.fill_avg -= drop as f64;
+        }
+        self.update_target(Instant::now());
+    }
+
+    /// The extra delay currently held (see [`Playout::set_extra_delay_ms`]).
+    pub fn extra_delay_ms(&self) -> f32 {
+        self.extra_ms as f32
     }
 
     fn ms_to_frames(ms: u32) -> usize {
@@ -219,7 +253,7 @@ impl Playout {
             + self.jitter.jitter_ms()
             + margin
             + boost;
-        let ms = need_ms.clamp(floor, (self.cfg.max_target_ms as f64).max(floor + margin));
+        let ms = need_ms.clamp(floor, (self.cfg.max_target_ms as f64).max(floor + margin)) + self.extra_ms;
         self.target = Self::ms_to_frames(1) as f64 * ms;
     }
 
@@ -416,6 +450,41 @@ mod tests {
         assert!(s.jitter_ms >= 14.0, "{s:?}");
         assert!(s.target_ms >= 30.0, "{s:?}");
         assert!(s.underruns <= 2, "{s:?}");
+    }
+
+    /// An extra delay (lip sync) is held at once, without an underrun, and released again.
+    #[test]
+    fn extra_delay_is_added_and_removed_at_once() {
+        let mut p = Playout::new(PlayoutConfig::default());
+        let mut sim = Sim::new();
+        let mut out = vec![0.0; FRAME_VALUES];
+        for _ in 0..2 {
+            sim.push(&mut p, 0);
+        }
+        for _ in 0..500 {
+            sim.push(&mut p, 0);
+            p.pull(&mut out);
+        }
+        let before = p.stats().fill_ms;
+        p.set_extra_delay_ms(80.0);
+        let s = p.stats();
+        assert!(s.fill_ms >= before + 75.0, "{before} -> {s:?}");
+        assert!(s.target_ms >= 80.0, "{s:?}");
+        for _ in 0..1000 {
+            sim.push(&mut p, 0);
+            p.pull(&mut out);
+        }
+        let s = p.stats();
+        assert!(s.fill_ms >= 80.0 && s.fill_ms < 120.0, "{s:?}");
+        p.set_extra_delay_ms(0.0);
+        assert!(p.stats().fill_ms < 40.0, "{:?}", p.stats());
+        for _ in 0..1000 {
+            sim.push(&mut p, 0);
+            p.pull(&mut out);
+        }
+        let s = p.stats();
+        assert_eq!(s.underruns, 0, "{s:?}");
+        assert!(s.fill_ms < 35.0, "{s:?}");
     }
 
     /// Smooth mode keeps at least 60 ms buffered on the same steady network, and going back to low delay

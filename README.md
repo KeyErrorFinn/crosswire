@@ -66,6 +66,12 @@ Send / Receive switch shows its direction: an orange arrow going out for Send, a
 
 - **Pairing by 6-digit PIN.** The PC that waits shows the PIN; the other types it (or picks the PC from the list of
   nearby PCs). Five wrong PINs lock the listener out. See [Safety and privacy](#safety-and-privacy).
+- **A pairing code to compare.** Once connected, both PCs show the same six digits, taken from the session's keys. A
+  saved PC is remembered by its own ID, and Crosswire warns if a "known" PC suddenly answers with a different one.
+- **Wake a sleeping PC.** A saved PC that doesn't answer is woken with Wake-on-LAN (its network card has to allow it),
+  and Crosswire connects as soon as it shows up.
+- **Check the network** before connecting: 30 pings to the other PC give the round trip, loss and jitter in plain
+  words, with a tip to use a cable when Wi-Fi is the problem.
 - **Connections heal themselves.** If the network drops or a PC sleeps, the waiting side keeps its PIN open and the
   connecting side redials by itself (for about two minutes). Stop, from either side, ends the session for good. Unplugged
   audio devices are retried every second (silence is sent meanwhile) and the app follows Windows' default device.
@@ -73,13 +79,25 @@ Send / Receive switch shows its direction: an orange arrow going out for Send, a
   dials it again (at the address it has now, if it moved). Rename or remove them with the pencil.
 - **Always-on pairing.** "Keep the same PIN" and "Keep the same phone code". Start with Windows into the notification
   area and automatically wait for a PC, connect to a saved PC or wait for the phone. Closing the window keeps streaming
-  in the tray (Open / Stop streaming / Quit).
+  in the tray. The tray menu lists the saved PCs to connect to, and while streaming has Mute microphone and Stop.
+- **Ready before anyone signs in.** Settings, Start-up, "Wait before anyone signs in" runs Crosswire as a small Windows
+  service that waits for a PC with the streams and PIN set at that moment, so a PC that has just started can be used
+  straight away. It pauses while the Crosswire window is open.
+- **Update from the other PC.** When the paired PC has a newer Crosswire, an "Update" note offers to fetch its installer
+  over the session; it is checked against its SHA-256 and runs only when you press Install.
 - **A suggestion in a VM.** In a VM (Hyper-V, VMware, VirtualBox, Parallels, Xen, QEMU/KVM or a cloud VM) or a Citrix
   or Remote Desktop session, **Borrow devices** is marked "Suggested" and picked on the first start. Any set-up can
   still be chosen.
 - **Mute without stopping.** Each running stream has a mute button. A muted sound or microphone sends silence, a muted
-  webcam sends black, and received sound is silenced locally. The stream and its clock keep running, so unmuting is
-  instant.
+  webcam sends black and lets go of the camera (its light goes out), and received sound is silenced locally. The stream
+  and its clock keep running, so unmuting the sound or microphone is instant; the webcam is back as soon as it has
+  started again.
+- **Several VMs: follow the window in front.** Settings, Several VMs. Stay connected to more than one VM or remote PC
+  at once (add saved PCs from the strip in the session); the one whose window you click into gets your microphone and
+  webcam, the others wait with them off, and switching takes no reconnect. Crosswire finds the window of Hyper-V,
+  VMware, VirtualBox, Remote Desktop and Citrix by the PC's name in its title; **Pick its window** links any other
+  window. Options: hear every PC instead of only the one in front, and give the microphone to none while no PC's
+  window is in front.
 - **Change devices while streaming.** Pick another microphone, output or webcam during a session and the stream moves
   to it at once, without reconnecting. If the new device will not open, it stays on the one it had and says so.
 - **Live numbers.** Level meters, bit rate and the **end-to-end delay** per stream (from the sound or picture on one
@@ -90,7 +108,13 @@ Send / Receive switch shows its direction: an orange arrow going out for Send, a
   keeps more in reserve (sound at least 60 ms, video about 120 ms) for Wi-Fi and busy networks. It applies at once.
 - **A better microphone.** "Reduce background noise" (RNNoise, on this PC, no cloud) and "Even out my volume" (automatic
   level with a soft limiter), a **Test** button with a level meter that works without connecting, and a volume slider
-  for each received sound (0 to 200 %).
+  for each received sound (0 to 200 %). Under the received microphone, Crosswire lists the apps that are recording from
+  the virtual cable right now, so you can see whether Teams or Zoom really uses it.
+- **Test sound.** A bell button plays two short notes on the other side's speakers or headphones.
+- **Music quality.** Sent sound can be Standard (128 kbit/s), High (256 kbit/s) or Highest (510 kbit/s), for music.
+- **Lip sync.** A received microphone is held back to match a received webcam (up to a quarter of a second).
+- **Bluetooth warning.** Picking a Bluetooth headset's "Hands-Free" device gets a note: Windows drops the headset to
+  phone-call quality while it is in use.
 - **Mini window.** While a session runs, a small bar with the peer, the time, a mute key per stream and Stop appears
   when Crosswire is minimised or in the tray. Drag it anywhere; it remembers where. Its close button hides it until the
   next session, and Settings can show it always or never.
@@ -113,12 +137,15 @@ The phone then shows up on the PC as a normal virtual microphone (through VB-Cab
 - Big role tiles (microphone, webcam, headphones), front or back camera, 720p or 1080p, one-tap reconnect to the last PC,
   and a live screen with mute, camera off, flip camera, torch and PC-sound mute. A sound visualiser shows when there is no
   camera. Hold the phone sideways for a widescreen picture.
+- Mute and Stop in the notification, and a Quick Settings tile that mutes the microphone.
+- **Document camera:** the camera button on the live screen takes a full-resolution photo; the PC copies it to the
+  clipboard and saves it in Pictures\Crosswire.
 - A foreground service keeps the microphone and PC sound running with the screen off. **Android pauses a WebView's
   camera when the app is in the background**, so for the webcam keep the app open (the screen stays on).
 - The app is a thin Kotlin shell around the page in `phone-web/`. The page does the pairing and uses the phone's own
   WebRTC engine (`getUserMedia` and `RTCPeerConnection`: Opus, H.264), so there is no native media code.
 
-### The virtual camera (Windows 11)
+### The virtual camera
 
 `crates/crosswire-vcam` is a small COM DLL that Windows' Frame Server loads as a camera source (`MFCreateVirtualCamera`).
 While a webcam stream is being received, the app registers the camera **"Crosswire Camera"** and feeds it decoded frames
@@ -127,10 +154,15 @@ through shared memory; Teams, Zoom, Chrome, OBS and the rest see an ordinary cam
 it. Without the installer you can do it by hand on the PC that *receives* the webcam, as administrator:
 `.\scripts\install-vcam.ps1 -Source .\target\release\crosswire_vcam.dll` (`uninstall-vcam.ps1` removes it).
 
+Windows 10 has no `MFCreateVirtualCamera`. There the same DLL is also a DirectShow video source, which the installer
+registers on Windows 10 only. Apps that list DirectShow cameras (Zoom, Teams, Chrome, OBS and most others) show
+"Crosswire Camera"; the Windows Camera app does not.
+
 ## Requirements
 
-- **PC app:** Windows 11 (x64) with the WebView2 runtime (it ships with Windows 11). The virtual camera needs Windows 11;
-  sound and microphone work wherever WASAPI does.
+- **PC app:** Windows 11 or Windows 10 (x64) with the WebView2 runtime (it ships with Windows 11). On Windows 10 the
+  virtual camera is a DirectShow camera (see [The virtual camera](#the-virtual-camera)); sound and microphone work
+  wherever WASAPI does.
 - **Phone app:** Android 8 or newer.
 - **For a virtual microphone in a VM:** a virtual audio cable. The installer carries VB-Audio's
   [VB-CABLE](https://vb-cable.com/) and the app installs it when you press **Install VB-CABLE** (Windows may ask to
@@ -203,7 +235,12 @@ app inside the VM first, otherwise the copy can't overwrite the running exe.
   authenticated by the PIN. Five wrong PINs lock the listener out. Phone: every message on the pairing WebSocket carries
   an HMAC-SHA256 over direction, nonce, sequence number and body, keyed with the random 80-bit pairing code from the QR
   code, which also covers the DTLS fingerprints. Media is DTLS-SRTP.
-- **A narrow firewall rule.** The installer's rule is for this program only, from the local subnet only.
+- **A narrow firewall rule.** The installer's rule is for this program only, from the local subnet only. A second rule
+  answers pings from the local subnet, for the other PC's network check.
+- **Updates only from a paired PC, only when asked.** The installer comes over the encrypted session, is checked against
+  the SHA-256 the other PC sends, is saved under its own fixed name pattern and runs only when you press Install.
+- **A small service.** "Wait before anyone signs in" runs as LocalService, not SYSTEM, and only signed-in users may start
+  or stop it.
 - **A narrow camera.** The virtual camera's shared-memory section lets any signed-in user write pictures into it and
   nothing else.
 - **No private data in the repository.** Signing keys live outside it; builds are made by CI with source paths remapped,
@@ -223,7 +260,8 @@ Names that live in shared Windows or Android namespaces carry `KeyErrorFinn`, so
 | Installer publisher / registry key | `KeyErrorFinn` / `HKLM\Software\KeyErrorFinn\Crosswire` |
 | Firewall rule | `KeyErrorFinn Crosswire` |
 | Start-with-Windows value | `KeyErrorFinn Crosswire` |
-| Log folder, shared-memory section | `%ProgramData%\KeyErrorFinn\Crosswire`, `Global\KeyErrorFinn.CrosswireVCam` |
+| Log folder, shared-memory sections | `%ProgramData%\KeyErrorFinn\Crosswire`, `Global\KeyErrorFinn.CrosswireVCam`, `Local\KeyErrorFinn.CrosswireCam` (Windows 10) |
+| Background service, ping rule | `KeyErrorFinnCrosswire`, `KeyErrorFinn Crosswire (network check)` |
 
 The pairing link (`crosswire://`), the LAN discovery type (`_crosswire._tcp`) and the camera's COM class are protocol names
 or GUIDs, not product names, and stay as they are. If the virtual camera misbehaves, the DLL logs to
@@ -234,7 +272,8 @@ or GUIDs, not product names, and stay as they are. If the virtual camera misbeha
 ```
 crates/crosswire-core/   All logic: audio (WASAPI), codec (Opus), jitter (playout buffer), voice (noise reduction, level), wire
                          (pairing and encrypted control channel), phone (phone pairing), transport (str0m), discovery (mDNS),
-                         camera, video and hwenc (H.264), firewall, system (VM check), vcam, session
+                         camera, video and hwenc (H.264), firewall, system (VM check), vcam, session, net (network check,
+                         Wake-on-LAN), service, update, photo, follow (the window in front)
 crates/crosswire-vcam/   The virtual camera COM DLL
 src-tauri/               Tauri 2 app: a thin command layer over crosswire-core, tray, installer config and NSIS hooks
 ui/                      PC interface: plain HTML, CSS and JS, no build step, free to restyle

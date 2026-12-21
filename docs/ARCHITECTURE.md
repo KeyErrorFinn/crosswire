@@ -18,9 +18,11 @@ A short map of how Crosswire fits together. The research behind the choices, and
  │  codec · video · hwenc   │          another PC / VM running the same app
  │  jitter · transport      │◄──── LAN only ────► (or the headless cli example)
  │  discovery · firewall    │
- │  system (VM check)       │
- │  vcam ──► shared memory ─┼──► crosswire-vcam.dll (loaded by Frame Server)
- └──────────────────────────┘          └─► "Crosswire Camera" in Teams, Zoom, Chrome, OBS
+ │  system (VM check) · net │
+ │  update · photo · service│
+ │  vcam ──► shared memory ─┼──► crosswire-vcam.dll (Frame Server on Windows 11,
+ └──────────────────────────┘     │                 the camera app itself on Windows 10)
+                                  └─► "Crosswire Camera" in Teams, Zoom, Chrome, OBS
 ```
 
 ## A session
@@ -63,6 +65,39 @@ sends and the other plays. Either side can start the connection.
 7. **Healing.** If the network drops or a PC sleeps, the listening side keeps its PIN open and the connecting side
    redials (up to about two minutes). Stop, from either side, ends the session for good. Unplugged devices are retried
    every second (silence is sent meanwhile) and the app follows Windows' default device.
+8. **Features in `hello`.** Every control message that came after protocol 3 is sent only when the peer's `hello`
+   lists its feature (`wire.rs`, `our_features`), because an older peer, and the phone page, end a session on a message
+   they don't know. `hello` also carries the app version and a random device ID (kept in `device-id.txt` in the app's
+   config folder) for known-PC checks. The pairing code both sides show is derived from the session key
+   (`wire::pairing_code`).
+   - `test_sound`: asks the side that sends sound to mix a short two-note chime into it (`session.rs`, `Chime`).
+   - `update`: `update_request` from the side with the older version; the newer one answers with `update_chunk`
+     messages (96 KB, base64) and `update_end` with the SHA-256. The receiver accepts chunks only after it asked, checks
+     offsets, size (at most 256 MB) and the hash, and saves the file as `Crosswire_<version>_x64-setup.exe` in its own
+     temp folder; `update.rs` runs only a file of that name from that folder. The installer keeps a copy of itself in
+     `installer\` for this.
+   - `photo`: the phone sends a JPEG in `photo_chunk` messages (at most 48 MB); the app decodes it with WIC, puts it on
+     the clipboard (`CF_DIB`) and saves it in Pictures\Crosswire without overwriting (`photo.rs`).
+9. **Lip sync.** With a received microphone and a received webcam, the stats task compares their end-to-end delays and
+   holds the microphone's playout back by the difference (in 10 ms steps, at most 250 ms; `jitter.rs`
+   `set_extra_delay_ms`).
+10. **Network check and Wake-on-LAN** (`net.rs`). 30 ICMP echoes (`IcmpSendEcho`) give round trip, loss and jitter;
+    the adapter type of the route (`GetBestInterface`, `GetIfEntry2`) tells Wi-Fi from a cable. A saved PC remembers
+    its MAC address (`SendARP` after a session); waking sends the magic packet to UDP ports 9 and 7 as broadcasts.
+11. **Camera off.** While the webcam is muted the capture thread closes the camera and feeds black frames at the
+    camera's rate; unmuted, it opens the camera again, and if it is busy (another connection still holds it for a
+    moment) it keeps sending black and retries every half second instead of ending the session (`camera.rs`).
+
+## Several PCs at once ("Follow the window in front")
+
+The app normally runs one session. With the setting on, it can also hold extra connections (`add_connection` in
+`src-tauri/src/main.rs`), each an ordinary `session::start_connect` with the same streams. Nothing changes on the wire:
+the PC in front gets the microphone and webcam because the others are muted (silence, camera off), and received sound
+from the others is muted too unless "Hear every PC" is on. A thread asks for the window in front every 150 ms
+(`follow::foreground`: `GetForegroundWindow`, its title and its process's exe) and `follow::match_window` picks the
+connection: a window the user linked to that PC (by title, kept in `follow-windows.json` in the app's config folder),
+or a VM or remote-desktop viewer whose title names the PC. Crosswire's own window and other programs leave the PC in
+front as it is, unless "Only while its window is in front" is on. The mute buttons apply to every connection.
 
 ## The virtual camera
 
@@ -75,6 +110,14 @@ size, up to 1920x1080 (bigger ones are scaled down), and the DLL letterbox-scale
 frame. The DLL of 0.4 and earlier sized the section for one 1280x720 frame and only took that size: the app reads the
 section's size and keeps writing 1280x720 to such a DLL. The installer registers the DLL; the uninstaller removes it. The DLL logs to
 `%ProgramData%\KeyErrorFinn\Crosswire\vcam.log`.
+
+**Windows 10** has no `MFCreateVirtualCamera`. The same DLL is also a DirectShow video capture source filter
+(`dshow.rs`, its own CLSID): one output pin with YUY2 and NV12 at 1920x1080 and 1280x720, 30 fps, answering
+`IAMStreamConfig` and `IKsPropertySet` (pin category capture). On Windows 10 only (build below 22000), the installer runs
+`regsvr32` on it, whose `DllRegisterServer` registers the class and calls `IFilterMapper2::RegisterFilter` in the video
+input device category. The filter runs inside the camera app, so the frames go through a section in the session's
+namespace, `Local\KeyErrorFinn.CrosswireCam`, with the same layout; whichever side comes first creates it, the other
+opens it. The app sees the filter registered on Windows 10 (`vcam::uses_dshow`) and then skips `MFCreateVirtualCamera`.
 
 ## VB-CABLE
 
@@ -95,9 +138,13 @@ The PC interface talks to Rust through these only:
   `start_listen{streams}`, `start_phone{streams}`, `start_connect{streams,addr,pin}`, `stop_session`,
   `start_discovery`, `set_muted`, `set_device`, `set_volume`, `set_latency_mode`, `set_mic_processing`,
   `start_mic_test` / `stop_mic_test`, `set_mini`, `show_main`, `cable_setup_available` / `install_cable` (VB-CABLE),
-  plus the window, tray, firewall and start-up ones listed at the top of `ui/app.js`;
+  `set_lip_sync`, `test_sound`, `request_update` / `run_update`, `network_check`, `peer_mac` / `wake_pc`, `mic_users`,
+  `set_tray_menu`, `service_status` / `set_service`, `set_follow`, `add_connection` / `stop_connection`,
+  `pick_window` / `forget_window`, `follow_state`, plus the window, tray, firewall and start-up ones listed at the
+  top of `ui/app.js`;
 - events `session-event` and `discovery-event` (payload shapes in `crates/crosswire-core/src/session.rs` and
-  `discovery.rs`), `mic-level` / `mic-test-problem` during a microphone test, and `tray-stop`.
+  `discovery.rs`), `mic-level` / `mic-test-problem` during a microphone test, `tray-stop`, `tray-action` (connect to a
+  saved PC, mute), `photo`, and `follow-state` / `follow-note` for several PCs at once.
 
 The **mini window** (`ui/mini.html`) is a second webview that the app shows while a session runs and the main window is
 minimised or hidden (or always, if chosen). It has no state of its own: the main window sends it `mini-state` and it
@@ -105,12 +152,24 @@ sends back `mini-action` (mute, stop, dismiss); its position is kept in `mini-wi
 
 Because of that, `ui/` can be restyled freely without touching the core.
 
+## The background service
+
+"Wait before anyone signs in" (`service.rs`) installs the app's own exe as the Windows service `KeyErrorFinnCrosswire`
+(automatic start, LocalService). Turning it on starts the exe elevated with `--service-install <settings>`; the settings
+(streams, PIN, device ID) go to `%ProgramData%\KeyErrorFinn\Crosswire\service.json`. Run with `--service`, the exe
+listens like a waiting PC and starts listening again two seconds after each session. The service's security lets
+signed-in users start and stop it, so the app stops it when its window opens and starts it again when it quits. The
+installer stops it while files are replaced and removes it on uninstall (not on an update).
+
 ## The Android app
 
 A thin Kotlin shell around `phone-web/`, which is bundled as assets. The page does the pairing and uses the phone's
 own WebRTC engine, so there is no native media code. The shell adds the permissions, a QR scanner (Google's code
 scanner, no camera permission needed for scanning), and a foreground service that keeps the microphone and PC sound
 running with the screen off. Android pauses a WebView's camera in the background, so the webcam needs the app open.
+The service's notification has Mute and Stop, and `MicTileService` is a Quick Settings tile for the microphone; both go
+through `StreamState` to the page (`window.onNativeAction`), and the page reports its mute state back
+(`setMicState`).
 
 ## Names
 

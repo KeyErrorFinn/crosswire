@@ -39,9 +39,10 @@ use crate::transport::{local_ipv4_addrs, PeerEvent, RtcPeer, RxPacket};
 use crate::video::{self, VideoDecoder, VideoEncoder, VideoSink};
 use crate::voice::Voice;
 use crate::wire::{
-    generate_pin, negotiate, our_features, Message, Role, SecureChannel, StreamIntent, StreamKind, FEATURE_LATENCY,
-    PROTOCOL_VERSION,
+    generate_pin, negotiate, our_features, version_newer, Message, Role, SecureChannel, StreamIntent, StreamKind,
+    FEATURE_LATENCY, FEATURE_TEST_SOUND, FEATURE_UPDATE, PROTOCOL_VERSION,
 };
+use base64::Engine as _;
 
 pub const DEFAULT_PORT: u16 = 47800;
 const MAX_PIN_FAILURES: u32 = 5;
@@ -107,6 +108,8 @@ pub struct StreamConfig {
     pub sink: SinkKind,
     /// Only used by camera streams.
     pub video: VideoSettings,
+    /// Sent sound: Opus bitrate in bits/s (None: 128 kbps). Higher is for music; 510 kbps is Opus' highest.
+    pub audio_bitrate: Option<i32>,
 }
 
 impl StreamConfig {
@@ -118,6 +121,7 @@ impl StreamConfig {
             source: SourceKind::Device,
             sink: SinkKind::Device,
             video: VideoSettings::default(),
+            audio_bitrate: None,
         }
     }
 
@@ -142,7 +146,9 @@ impl StreamConfig {
 
     fn profile(&self) -> Profile {
         match self.kind {
-            StreamKind::SystemAudio => Profile::Music(MUSIC_BITRATE),
+            StreamKind::SystemAudio => {
+                Profile::Music(self.audio_bitrate.unwrap_or(MUSIC_BITRATE).clamp(32_000, 510_000))
+            }
             StreamKind::Microphone => Profile::Voice(VOICE_BITRATE),
             StreamKind::Camera => Profile::Music(MUSIC_BITRATE), // unused: video has its own encoder
         }
@@ -195,6 +201,29 @@ pub struct SessionConfig {
     /// Live settings (delay mode, microphone clean-up, volume). The app keeps one for its whole run and
     /// hands it to every session, so a change applies at once and to the next session too.
     pub tuning: Arc<Tuning>,
+    /// This app's version, told to the peer so it can offer an update.
+    pub app_version: Option<String>,
+    /// This installation's random id (see `wire::Message::Hello`).
+    pub device_id: Option<String>,
+    /// An installer of this version the peer may ask for (see [`SessionHandle::request_update`]).
+    pub update_file: Option<PathBuf>,
+    /// Where an installer received from the peer is saved.
+    pub update_dir: PathBuf,
+    /// One-off requests from the user (test sound, update), see [`SessionHandle`].
+    actions: Arc<Actions>,
+}
+
+/// One-off requests from the user to a running session.
+#[derive(Debug, Default)]
+struct Actions {
+    /// Mix a test chime into the sound we send.
+    chime: AtomicBool,
+    /// Ask the peer to put a test chime into the sound it sends us.
+    chime_from_peer: AtomicBool,
+    /// Ask the peer for its installer.
+    update: AtomicBool,
+    /// Wakes the control task for the two requests above.
+    notify: tokio::sync::Notify,
 }
 
 /// Settings the user can change at any moment; running streams pick them up straight away.
@@ -206,6 +235,8 @@ pub struct Tuning {
     pub denoise: AtomicBool,
     /// Sent microphone: automatic level.
     pub auto_level: AtomicBool,
+    /// A received microphone waits for the received webcam, so the voice matches the lips.
+    pub lip_sync: AtomicBool,
     /// Received sound and microphone: volume in percent, per stream kind.
     volume: [AtomicU32; 3],
 }
@@ -216,6 +247,7 @@ impl Default for Tuning {
             smooth: AtomicBool::new(false),
             denoise: AtomicBool::new(false),
             auto_level: AtomicBool::new(false),
+            lip_sync: AtomicBool::new(true),
             volume: std::array::from_fn(|_| AtomicU32::new(100)),
         }
     }
@@ -287,6 +319,11 @@ impl SessionConfig {
             mutes: Arc::new(Mutes::default()),
             devices: Arc::new(Devices::default()),
             tuning: Arc::new(Tuning::default()),
+            app_version: None,
+            device_id: None,
+            update_file: None,
+            update_dir: crate::update::download_dir(),
+            actions: Arc::new(Actions::default()),
         }
     }
 
@@ -382,6 +419,14 @@ pub enum SessionEvent {
     Negotiating {
         peer: String,
         streams: Vec<StreamIntent>,
+        /// Six digits both PCs show for this connection (None with a phone).
+        pairing_code: Option<String>,
+        /// The peer installation's id (None from a phone or an older Crosswire).
+        peer_id: Option<String>,
+        /// The peer's newer version, if it can hand us its installer.
+        update: Option<String>,
+        /// The peer puts a test chime into the sound it sends when asked.
+        test_sound: bool,
     },
     Streaming {
         peer: String,
@@ -391,6 +436,22 @@ pub enum SessionEvent {
     Preview {
         kind: StreamKind,
         jpeg_base64: String,
+    },
+    /// Receiving the peer's installer: bytes so far of `total`.
+    UpdateProgress {
+        received: u64,
+        total: u64,
+    },
+    /// The peer's installer arrived intact and is saved at `path`.
+    UpdateReady {
+        path: String,
+        version: String,
+    },
+    /// A photo from the phone (JPEG). The app saves it and puts it on the clipboard; the bytes are not
+    /// passed on to the interface.
+    Photo {
+        #[serde(skip)]
+        jpeg: Vec<u8>,
     },
     /// Non-fatal problem (e.g. a wrong PIN attempt).
     Warning {
@@ -416,6 +477,7 @@ pub struct SessionHandle {
     crash: Arc<AtomicBool>,
     mutes: Arc<Mutes>,
     devices: Arc<Devices>,
+    actions: Arc<Actions>,
 }
 
 impl SessionHandle {
@@ -438,6 +500,18 @@ impl SessionHandle {
     }
     pub fn is_finished(&self) -> bool {
         self.task.is_finished()
+    }
+    /// Play a short chime through the sound stream: into the sound we send, or (if we receive the sound) ask
+    /// the peer to put it into what it sends us. Tests the whole path, headphones included.
+    pub fn test_sound(&self) {
+        self.actions.chime_from_peer.store(true, Ordering::SeqCst);
+        self.actions.notify.notify_one();
+    }
+    /// Ask the peer for its installer (see `SessionEvent::Negotiating::update`). Progress and the result come as
+    /// `UpdateProgress` and `UpdateReady` events.
+    pub fn request_update(&self) {
+        self.actions.update.store(true, Ordering::SeqCst);
+        self.actions.notify.notify_one();
     }
     /// Wait for the session task to end.
     pub async fn join(self) {
@@ -494,7 +568,12 @@ pub fn start_mic_test(
 }
 
 pub fn start_listen(cfg: SessionConfig, events: Events) -> SessionHandle {
-    let (crash, mutes, devices) = (cfg.crash.clone(), cfg.mutes.clone(), cfg.devices.clone());
+    let (crash, mutes, devices, actions) = (
+        cfg.crash.clone(),
+        cfg.mutes.clone(),
+        cfg.devices.clone(),
+        cfg.actions.clone(),
+    );
     let (stop_tx, _) = watch::channel(false);
     let stop = Arc::new(stop_tx);
     let s2 = stop.clone();
@@ -507,6 +586,7 @@ pub fn start_listen(cfg: SessionConfig, events: Events) -> SessionHandle {
         crash,
         mutes,
         devices,
+        actions,
     }
 }
 
@@ -515,7 +595,12 @@ pub fn start_phone(mut cfg: SessionConfig, events: Events) -> SessionHandle {
     if cfg.port == DEFAULT_PORT {
         cfg.port = phone::PHONE_PORT;
     }
-    let (crash, mutes, devices) = (cfg.crash.clone(), cfg.mutes.clone(), cfg.devices.clone());
+    let (crash, mutes, devices, actions) = (
+        cfg.crash.clone(),
+        cfg.mutes.clone(),
+        cfg.devices.clone(),
+        cfg.actions.clone(),
+    );
     let (stop_tx, _) = watch::channel(false);
     let stop = Arc::new(stop_tx);
     let s2 = stop.clone();
@@ -528,12 +613,18 @@ pub fn start_phone(mut cfg: SessionConfig, events: Events) -> SessionHandle {
         crash,
         mutes,
         devices,
+        actions,
     }
 }
 
 /// `addr` is `host:port`.
 pub fn start_connect(cfg: SessionConfig, addr: String, pin: String, events: Events) -> SessionHandle {
-    let (crash, mutes, devices) = (cfg.crash.clone(), cfg.mutes.clone(), cfg.devices.clone());
+    let (crash, mutes, devices, actions) = (
+        cfg.crash.clone(),
+        cfg.mutes.clone(),
+        cfg.devices.clone(),
+        cfg.actions.clone(),
+    );
     let (stop_tx, _) = watch::channel(false);
     let stop = Arc::new(stop_tx);
     let s2 = stop.clone();
@@ -546,6 +637,7 @@ pub fn start_connect(cfg: SessionConfig, addr: String, pin: String, events: Even
         crash,
         mutes,
         devices,
+        actions,
     }
 }
 
@@ -655,7 +747,7 @@ fn virtual_camera_ready() -> Result<()> {
     if crate::vcam::is_installed() {
         Ok(())
     } else {
-        bail!("The virtual camera is not installed on this PC. Run scripts/install-vcam.ps1 as administrator, or switch the webcam to preview-only.")
+        bail!("The virtual camera is not installed on this PC. Reinstall Crosswire with its installer, or switch the webcam to preview-only.")
     }
 }
 
@@ -701,6 +793,52 @@ struct Paired {
     active: Vec<StreamIntent>,
     /// The extras the peer listed in its hello (see `wire::our_features`).
     features: Vec<String>,
+    /// From the peer's hello, if it sent them.
+    peer_version: Option<String>,
+    peer_id: Option<String>,
+    /// See [`SecureChannel::pairing_code`] (PC connections only).
+    pairing_code: Option<String>,
+}
+
+/// The `Negotiating` event for a fresh pairing.
+fn negotiating_event(
+    cfg: &SessionConfig,
+    peer: &str,
+    active: &[StreamIntent],
+    features: &[String],
+    peer_version: Option<&str>,
+    peer_id: Option<&str>,
+    pairing_code: Option<&str>,
+) -> SessionEvent {
+    let update = match (peer_version, cfg.app_version.as_deref()) {
+        (Some(theirs), Some(ours)) if features.iter().any(|f| f == FEATURE_UPDATE) && version_newer(theirs, ours) => {
+            Some(theirs.to_string())
+        }
+        _ => None,
+    };
+    SessionEvent::Negotiating {
+        peer: peer.to_string(),
+        streams: active.to_vec(),
+        pairing_code: pairing_code.map(str::to_string),
+        // Only an id that looks like one of ours (hex) is passed on to the interface.
+        peer_id: peer_id
+            .filter(|id| (8..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_hexdigit()))
+            .map(str::to_string),
+        update,
+        test_sound: features.iter().any(|f| f == FEATURE_TEST_SOUND),
+    }
+}
+
+/// Our hello.
+fn our_hello(cfg: &SessionConfig, streams: Vec<StreamIntent>) -> Message {
+    Message::Hello {
+        version: PROTOCOL_VERSION,
+        name: cfg.name.clone(),
+        streams,
+        features: our_features(cfg.update_file.as_ref().is_some_and(|f| f.is_file())),
+        app_version: cfg.app_version.clone(),
+        device_id: cfg.device_id.clone(),
+    }
 }
 
 async fn listen_inner(
@@ -802,13 +940,21 @@ async fn listen_inner(
             peer_name,
             active,
             features,
+            peer_version,
+            peer_id,
+            pairing_code,
         } = paired;
         emit(
             events,
-            SessionEvent::Negotiating {
-                peer: peer_name.clone(),
-                streams: active.clone(),
-            },
+            negotiating_event(
+                &cfg,
+                &peer_name,
+                &active,
+                &features,
+                peer_version.as_deref(),
+                peer_id.as_deref(),
+                pairing_code.as_deref(),
+            ),
         );
 
         // The media phase gets its own stop signal so a newer connection can replace it.
@@ -835,6 +981,7 @@ async fn listen_inner(
             peer_name,
             active,
             features,
+            peer_version,
             events,
             media_stop.clone(),
         );
@@ -1002,6 +1149,8 @@ async fn listener_handshake(
         name,
         streams: peer_streams,
         features,
+        app_version: peer_version,
+        device_id: peer_id,
     } = hello
     else {
         return Err(PairFailure::Rejected("expected hello".into()));
@@ -1018,14 +1167,7 @@ async fn listener_handshake(
         let _ = ctrl.send(&Message::Error { message: m.clone() }).await;
         return Err(PairFailure::Rejected(m));
     }
-    ctrl.send(&Message::Hello {
-        version: PROTOCOL_VERSION,
-        name: cfg.name.clone(),
-        streams: local,
-        features: our_features(),
-    })
-    .await
-    .map_err(PairFailure::Other)?;
+    ctrl.send(&our_hello(cfg, local)).await.map_err(PairFailure::Other)?;
 
     let Message::Offer { sdp, kinds } = ctrl.recv().await.map_err(PairFailure::Other)? else {
         return Err(PairFailure::Rejected("expected offer".into()));
@@ -1042,12 +1184,19 @@ async fn listener_handshake(
     ctrl.send(&Message::Answer { sdp: answer })
         .await
         .map_err(PairFailure::Other)?;
+    let pairing_code = match &ctrl {
+        Ctrl::Tcp(c) => Some(c.pairing_code().to_string()),
+        Ctrl::Ws(_) => None,
+    };
     Ok(Paired {
         ctrl,
         peer,
         peer_name: name,
         active,
         features,
+        peer_version,
+        peer_id,
+        pairing_code,
     })
 }
 
@@ -1132,19 +1281,16 @@ async fn connect_once(
 
     let local = cfg.intents();
     let mut ctrl = SecureChannel::establish(stream, pin, false).await?;
-    ctrl.send(&Message::Hello {
-        version: PROTOCOL_VERSION,
-        name: cfg.name.clone(),
-        streams: local.clone(),
-        features: our_features(),
-    })
-    .await?;
-    let (peer_name, active, features) = match timeout(Duration::from_secs(10), ctrl.recv()).await {
+    ctrl.send(&our_hello(cfg, local.clone())).await?;
+    let (peer_name, active, features, peer_version, peer_id) = match timeout(Duration::from_secs(10), ctrl.recv()).await
+    {
         Ok(Ok(Message::Hello {
             version,
             name,
             streams: peer_streams,
             features,
+            app_version,
+            device_id,
         })) => {
             if version != PROTOCOL_VERSION {
                 bail!("Peer speaks protocol version {version}, we speak {PROTOCOL_VERSION}; update both apps");
@@ -1153,7 +1299,7 @@ async fn connect_once(
             if active.is_empty() {
                 bail!("{}", mismatch_message(&local, &peer_streams));
             }
-            (name, active, features)
+            (name, active, features, app_version, device_id)
         }
         Ok(Ok(Message::Error { message })) => bail!("Peer refused: {message}"),
         Ok(Ok(other)) => bail!("Unexpected reply from peer: {other:?}"),
@@ -1161,10 +1307,15 @@ async fn connect_once(
     };
     emit(
         events,
-        SessionEvent::Negotiating {
-            peer: peer_name.clone(),
-            streams: active.clone(),
-        },
+        negotiating_event(
+            cfg,
+            &peer_name,
+            &active,
+            &features,
+            peer_version.as_deref(),
+            peer_id.as_deref(),
+            Some(ctrl.pairing_code()),
+        ),
     );
 
     let mut peer = RtcPeer::new(cfg.allow_loopback).await?;
@@ -1202,6 +1353,7 @@ async fn connect_once(
             peer_name,
             active,
             features,
+            peer_version,
             events,
             stop.clone(),
         )
@@ -1212,6 +1364,109 @@ async fn connect_once(
 // ---------------------------------------------------------------------------------------------
 // Media phase (shared)
 // ---------------------------------------------------------------------------------------------
+
+/// The test sound: two short notes (about 0.7 s), mixed into the sent sound.
+#[derive(Debug, Default)]
+struct Chime {
+    pos: usize,
+}
+
+impl Chime {
+    const RATE: f32 = 48_000.0;
+    const LEN: usize = 48_000 * 7 / 10;
+    /// When the second note starts, in seconds.
+    const SECOND: f32 = 0.22;
+
+    /// Mix the next part of the chime into `pcm` (interleaved stereo).
+    fn mix(&mut self, pcm: &mut [f32]) {
+        for f in pcm.as_chunks_mut::<2>().0 {
+            if self.done() {
+                return;
+            }
+            let t = self.pos as f32 / Self::RATE;
+            let (freq, local) = if t < Self::SECOND {
+                (880.0, t)
+            } else {
+                (1318.5, t - Self::SECOND)
+            };
+            // Quick attack, bell-like decay.
+            let env = (local * 400.0).min(1.0) * (-local * 7.0).exp();
+            let v = 0.3 * env * (std::f32::consts::TAU * freq * t).sin();
+            f[0] = (f[0] + v).clamp(-1.0, 1.0);
+            f[1] = (f[1] + v).clamp(-1.0, 1.0);
+            self.pos += 1;
+        }
+    }
+
+    fn done(&self) -> bool {
+        self.pos >= Self::LEN
+    }
+}
+
+/// Largest installer accepted from a peer.
+const MAX_UPDATE_BYTES: u64 = 256 * 1024 * 1024;
+/// Largest photo accepted from a phone.
+const MAX_PHOTO_BYTES: usize = 48 * 1024 * 1024;
+/// Raw bytes per `UpdateChunk` (base64 makes it a third bigger, well inside the frame limit).
+const UPDATE_CHUNK: usize = 96 * 1024;
+
+/// Smallest lip-sync change worth making (smaller ones would only add clicks).
+const LIP_SYNC_STEP_MS: f32 = 10.0;
+/// Most the received microphone is held back for lip sync.
+const LIP_SYNC_MAX_MS: f32 = 250.0;
+
+/// Extra microphone delay that lines it up with the webcam. `mic_total` already includes
+/// `current_extra`, so take that out first.
+fn lip_sync_extra(mic_total: f32, cam_total: f32, current_extra: f32) -> f32 {
+    (cam_total - (mic_total - current_extra)).clamp(0.0, LIP_SYNC_MAX_MS)
+}
+
+/// Only digits and dots of a version, for a file name.
+fn safe_version(v: &str) -> String {
+    v.chars().filter(|c| c.is_ascii_digit() || *c == '.').take(20).collect()
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Send our installer to the peer in pieces, then its hash.
+async fn send_installer(ctrl: &mut Ctrl, path: PathBuf) -> Result<()> {
+    let data = tokio::task::spawn_blocking(move || std::fs::read(path)).await??;
+    let total = data.len() as u64;
+    for (i, piece) in data.chunks(UPDATE_CHUNK).enumerate() {
+        ctrl.send(&Message::UpdateChunk {
+            offset: (i * UPDATE_CHUNK) as u64,
+            total,
+            data: base64::engine::general_purpose::STANDARD.encode(piece),
+        })
+        .await?;
+    }
+    ctrl.send(&Message::UpdateEnd {
+        sha256: sha256_hex(&data),
+    })
+    .await
+}
+
+/// Check a received installer against the hash the peer sent and save it; returns its path.
+async fn save_installer(data: Vec<u8>, sha256: &str, dir: &std::path::Path, version: &str) -> Result<String> {
+    if !sha256.eq_ignore_ascii_case(&sha256_hex(&data)) {
+        bail!("it did not arrive intact");
+    }
+    let dir = dir.to_path_buf();
+    let name = format!(
+        "Crosswire_{}_x64-setup.exe",
+        if version.is_empty() { "new" } else { version }
+    );
+    tokio::task::spawn_blocking(move || -> Result<String> {
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(name);
+        std::fs::write(&path, data)?;
+        Ok(path.display().to_string())
+    })
+    .await?
+}
 
 #[derive(Default)]
 struct Counters {
@@ -1556,6 +1811,7 @@ async fn run_media(
     peer_name: String,
     active: Vec<StreamIntent>,
     features: Vec<String>,
+    peer_version: Option<String>,
     events: &Events,
     outer_stop: Arc<watch::Sender<bool>>,
 ) -> MediaEnd {
@@ -1586,6 +1842,7 @@ async fn run_media(
         peer_name,
         active,
         features,
+        peer_version,
         events,
         stop,
         fatal.clone(),
@@ -1609,6 +1866,7 @@ async fn run_media_inner(
     peer_name: String,
     active: Vec<StreamIntent>,
     peer_features: Vec<String>,
+    peer_version: Option<String>,
     events: &Events,
     stop: Arc<watch::Sender<bool>>,
     fatal: Arc<AtomicBool>,
@@ -1768,6 +2026,7 @@ async fn run_media_inner(
                         let mut converted = Vec::new();
                         let (w, h) = (v.width, v.height);
                         let (ev_cam, stop_cam, fatal_cam) = (events.clone(), stop.clone(), fatal.clone());
+                        let cam_mutes = cfg.mutes.clone();
                         guards.push(Box::new(camera::spawn_camera(
                             cfg.devices.slot(StreamKind::Camera, sc.device_id.clone()),
                             w,
@@ -1792,6 +2051,8 @@ async fn run_media_inner(
                                 fatal_cam.store(true, Ordering::SeqCst);
                                 let _ = stop_cam.send(true);
                             },
+                            // Camera off lets go of the camera (its light goes out; another connection can use it).
+                            move || cam_mutes.get(StreamKind::Camera),
                         )));
                     }
                 }
@@ -1864,6 +2125,10 @@ async fn run_media_inner(
                 // A sent microphone can be cleaned up (noise suppression, automatic level) on the way out.
                 let mut voice = (kind == StreamKind::Microphone).then(Voice::new);
                 let mut cleaned: Vec<f32> = Vec::new();
+                // The sent sound carries the test chime when asked (see `SessionHandle::test_sound`).
+                let actions = cfg.actions.clone();
+                let mut chime: Option<Chime> = None;
+                let mut mixed: Vec<f32> = Vec::new();
                 let on_frame = move |pcm: &[f32]| {
                     let (denoise, auto_level) = (
                         tuning.denoise.load(Ordering::Relaxed),
@@ -1880,6 +2145,21 @@ async fn run_media_inner(
                     } else {
                         pcm
                     };
+                    if kind == StreamKind::SystemAudio && actions.chime.swap(false, Ordering::Relaxed) {
+                        chime = Some(Chime::default());
+                    }
+                    let pcm = match chime.as_mut() {
+                        Some(c) => {
+                            mixed.clear();
+                            mixed.extend_from_slice(pcm);
+                            c.mix(&mut mixed);
+                            &mixed[..]
+                        }
+                        None => pcm,
+                    };
+                    if chime.as_ref().is_some_and(Chime::done) {
+                        chime = None;
+                    }
                     m.update(pcm);
                     if let Ok(pkt) = enc.encode(pcm) {
                         let len = pkt.len() as u64;
@@ -1945,16 +2225,94 @@ async fn run_media_inner(
     let counters_all: Vec<Arc<Counters>> = running.iter().map(|r| r.counters.clone()).collect();
 
     // --- control channel: detect peer leaving, send Bye on stop -------------------------------
+    let sends_sound = active
+        .iter()
+        .any(|i| i.kind == StreamKind::SystemAudio && i.role == Role::Send);
+    let plays_sound = active
+        .iter()
+        .any(|i| i.kind == StreamKind::SystemAudio && i.role == Role::Play);
+    let peer_has = |f: &str| peer_features.iter().any(|x| x == f);
+    let (peer_test_sound, peer_update) = (peer_has(FEATURE_TEST_SOUND), peer_has(FEATURE_UPDATE));
     let ctrl_task = {
         let stop = stop.clone();
         let crash = cfg.crash.clone();
         let mut stop_rx = stop.subscribe();
         let peer_delay = peer_delay.clone();
+        let actions = cfg.actions.clone();
+        let events = events.clone();
+        let (update_file, update_dir) = (cfg.update_file.clone(), cfg.update_dir.clone());
+        let peer_version = peer_version.clone();
         tokio::spawn(async move {
+            // The peer's installer while it arrives (only after we asked for it).
+            let mut incoming: Option<Vec<u8>> = None;
+            let mut progress_step = 0u64;
+            // A photo from the phone while it arrives: (pieces expected, bytes so far).
+            let mut photo: Option<(u32, Vec<u8>)> = None;
             loop {
                 tokio::select! {
                     m = ctrl.recv() => match m {
                         Ok(Message::Bye) => { peer_bye.store(true, Ordering::SeqCst); let _ = stop.send(true); break; }
+                        Ok(Message::TestSound) => {
+                            if sends_sound {
+                                actions.chime.store(true, Ordering::Relaxed);
+                            }
+                        }
+                        Ok(Message::UpdateRequest) => {
+                            if let Some(path) = update_file.clone() {
+                                if send_installer(&mut ctrl, path).await.is_err() {
+                                    let _ = stop.send(true);
+                                    break;
+                                }
+                            }
+                        }
+                        Ok(Message::UpdateChunk { offset, total, data }) => {
+                            let Some(buf) = incoming.as_mut() else { continue };
+                            let piece = base64::engine::general_purpose::STANDARD.decode(data.as_bytes());
+                            match piece {
+                                Ok(piece) if total <= MAX_UPDATE_BYTES && offset == buf.len() as u64
+                                    && buf.len() as u64 + piece.len() as u64 <= total => {
+                                    buf.extend_from_slice(&piece);
+                                    let step = buf.len() as u64 * 50 / total.max(1);
+                                    if step != progress_step {
+                                        progress_step = step;
+                                        emit(&events, SessionEvent::UpdateProgress { received: buf.len() as u64, total });
+                                    }
+                                }
+                                _ => {
+                                    incoming = None;
+                                    emit(&events, SessionEvent::Warning { message: "The update from the other PC arrived damaged. Try again.".into() });
+                                }
+                            }
+                        }
+                        Ok(Message::UpdateEnd { sha256 }) => {
+                            let Some(buf) = incoming.take() else { continue };
+                            let version = safe_version(peer_version.as_deref().unwrap_or_default());
+                            match save_installer(buf, &sha256, &update_dir, &version).await {
+                                Ok(path) => emit(&events, SessionEvent::UpdateReady { path, version }),
+                                Err(e) => emit(&events, SessionEvent::Warning { message: format!("The update could not be saved: {e:#}") }),
+                            }
+                        }
+                        Ok(Message::PhotoChunk { index, count, data }) => {
+                            if index == 0 {
+                                photo = Some((count, Vec::new()));
+                            }
+                            let piece = base64::engine::general_purpose::STANDARD.decode(data.as_bytes());
+                            let ok = match (photo.as_mut(), piece) {
+                                (Some((n, buf)), Ok(piece)) if *n == count && count <= 4096 && index < count
+                                    && buf.len() + piece.len() <= MAX_PHOTO_BYTES => {
+                                    buf.extend_from_slice(&piece);
+                                    true
+                                }
+                                _ => false,
+                            };
+                            if !ok {
+                                photo = None;
+                            } else if index + 1 == count {
+                                if let Some((_, jpeg)) = photo.take() {
+                                    emit(&events, SessionEvent::Photo { jpeg });
+                                }
+                            }
+                        }
                         Ok(Message::Latency { kind, capture_ms, total_ms }) => {
                             let mut d = peer_delay.lock().unwrap();
                             let slot = &mut d[Mutes::slot(kind)];
@@ -1969,6 +2327,28 @@ async fn run_media_inner(
                         if ctrl.send(&m).await.is_err() {
                             let _ = stop.send(true);
                             break;
+                        }
+                    }
+                    _ = actions.notify.notified() => {
+                        if actions.chime_from_peer.swap(false, Ordering::SeqCst) {
+                            if sends_sound {
+                                actions.chime.store(true, Ordering::Relaxed);
+                            } else if plays_sound && peer_test_sound {
+                                if ctrl.send(&Message::TestSound).await.is_err() {
+                                    let _ = stop.send(true);
+                                    break;
+                                }
+                            } else if plays_sound {
+                                emit(&events, SessionEvent::Warning { message: "The other side's Crosswire is too old to send a test sound.".into() });
+                            }
+                        }
+                        if actions.update.swap(false, Ordering::SeqCst) && peer_update && incoming.is_none() {
+                            incoming = Some(Vec::new());
+                            progress_step = 0;
+                            if ctrl.send(&Message::UpdateRequest).await.is_err() {
+                                let _ = stop.send(true);
+                                break;
+                            }
                         }
                     }
                     _ = stop_rx.changed() => {
@@ -2062,6 +2442,8 @@ async fn run_media_inner(
                 let rtt = rtt_us.load(Ordering::Relaxed);
                 let network_ms = (rtt > 0).then(|| rtt as f32 / 2000.0);
                 let reported = *peer_delay.lock().unwrap();
+                // Received microphone and webcam delays, for lip sync below.
+                let (mut mic_total, mut cam_total) = (None, None);
                 for (i, r) in running.iter().enumerate() {
                     let bytes = r.counters.bytes.load(Ordering::Relaxed);
                     let kbps = (bytes - last_bytes[i]) as f32 * 8.0 / 0.5 / 1000.0;
@@ -2116,6 +2498,13 @@ async fn run_media_inner(
                                 + parts.network_ms.unwrap_or(0.0)
                                 + buffer_ms
                                 + parts.output_ms.unwrap_or(0.0);
+                            if packets > 0 {
+                                match r.kind {
+                                    StreamKind::Microphone => mic_total = Some(total),
+                                    StreamKind::Camera => cam_total = Some(total),
+                                    StreamKind::SystemAudio => {}
+                                }
+                            }
                             ((packets > 0).then_some(total), parts)
                         }
                     };
@@ -2157,6 +2546,25 @@ async fn run_media_inner(
                             encoder: r.encoder.clone(),
                         }),
                     );
+                }
+                // Lip sync: hold the received microphone back until it matches the received webcam.
+                if let Some(mic) = running
+                    .iter()
+                    .find(|r| r.role == Role::Play && r.kind == StreamKind::Microphone)
+                {
+                    let mut p = mic.playout.lock().unwrap();
+                    let current = p.extra_delay_ms();
+                    let want = match (tuning.lip_sync.load(Ordering::Relaxed), mic_total, cam_total) {
+                        (true, Some(mic), Some(cam)) => {
+                            let target = lip_sync_extra(mic, cam, current);
+                            // Move a third of the way each tick so one noisy reading does not jump.
+                            current + (target - current) / 3.0
+                        }
+                        _ => 0.0,
+                    };
+                    if (want - current).abs() >= LIP_SYNC_STEP_MS || (want == 0.0 && current != 0.0) {
+                        p.set_extra_delay_ms(want);
+                    }
                 }
             }
         })
@@ -2279,5 +2687,58 @@ mod tests {
         let m = mismatch_message(&local, &peer);
         assert!(m.contains("send system audio"), "{m}");
         assert!(m.contains("one side must send"), "{m}");
+    }
+
+    #[test]
+    fn chime_is_short_audible_and_ends() {
+        let mut c = Chime::default();
+        let mut peak = 0.0f32;
+        let mut frames = 0;
+        while !c.done() {
+            let mut pcm = vec![0.0f32; FRAME_VALUES];
+            c.mix(&mut pcm);
+            peak = pcm.iter().fold(peak, |m, v| m.max(v.abs()));
+            frames += 1;
+        }
+        assert!(peak > 0.1 && peak <= 0.3, "peak {peak}");
+        // About 0.7 s of 10 ms frames.
+        assert!((69..=71).contains(&frames), "{frames} frames");
+        // Once done it leaves the sound alone.
+        let mut pcm = vec![0.25f32; FRAME_VALUES];
+        c.mix(&mut pcm);
+        assert!(pcm.iter().all(|v| *v == 0.25));
+    }
+
+    #[test]
+    fn lip_sync_matches_the_webcam_within_limits() {
+        // Mic 80 ms, webcam 200 ms: hold the mic back 120 ms.
+        assert_eq!(lip_sync_extra(80.0, 200.0, 0.0), 120.0);
+        // Already held back 120 ms (mic now reads 200 ms): stay there.
+        assert_eq!(lip_sync_extra(200.0, 200.0, 120.0), 120.0);
+        // Webcam faster than the mic: nothing to do (audio can't be sped up).
+        assert_eq!(lip_sync_extra(150.0, 60.0, 0.0), 0.0);
+        // Never more than the limit.
+        assert_eq!(lip_sync_extra(0.0, 2_000.0, 0.0), LIP_SYNC_MAX_MS);
+    }
+
+    #[test]
+    fn safe_version_keeps_only_digits_and_dots() {
+        assert_eq!(safe_version("0.6.0"), "0.6.0");
+        assert_eq!(safe_version("..\\evil/0.6"), "..0.6");
+        assert_eq!(safe_version(""), "");
+    }
+
+    #[tokio::test]
+    async fn received_installer_is_checked_before_saving() {
+        let dir = std::env::temp_dir().join(format!("crosswire-update-test-{}", std::process::id()));
+        let data = b"MZ pretend installer".to_vec();
+        let good = sha256_hex(&data);
+        let path = save_installer(data.clone(), &good, &dir, "0.6.0").await.unwrap();
+        assert!(path.ends_with("Crosswire_0.6.0_x64-setup.exe"), "{path}");
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+        let bad = save_installer(data, &"0".repeat(64), &dir, "0.6.1").await;
+        assert!(bad.is_err());
+        assert!(!dir.join("Crosswire_0.6.1_x64-setup.exe").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

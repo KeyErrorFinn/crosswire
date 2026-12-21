@@ -341,6 +341,8 @@ mod tests {
                     name: "pc".into(),
                     streams: vec![],
                     features: vec![],
+                    app_version: None,
+                    device_id: None,
                 })
                 .await
                 .unwrap();

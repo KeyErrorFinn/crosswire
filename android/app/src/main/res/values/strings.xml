@@ -3,4 +3,12 @@
     <string name="notification_channel">Streaming to your PC</string>
     <string name="notification_title">Crosswire is streaming</string>
     <string name="notification_text">Tap to open Crosswire</string>
+    <string name="notification_muted">Microphone muted. Tap to open Crosswire</string>
+    <string name="action_mute">Mute</string>
+    <string name="action_unmute">Unmute</string>
+    <string name="action_stop">Stop</string>
+    <string name="tile_label">Crosswire mic</string>
+    <string name="tile_idle">Not streaming</string>
+    <string name="tile_on">On</string>
+    <string name="tile_muted">Muted</string>
 </resources>

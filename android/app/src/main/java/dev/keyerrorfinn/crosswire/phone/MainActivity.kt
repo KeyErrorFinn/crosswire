@@ -37,8 +37,9 @@ import org.json.JSONObject
 /**
  * A thin shell around the phone page (assets = the `phone-web` folder). The page does all the work
  * (pairing, WebRTC); this activity only provides what a web page cannot: runtime permissions for the
- * microphone and camera, the QR scanner, and the foreground service that keeps streaming alive when the
- * screen is off.
+ * microphone and camera, the QR scanner, the foreground service that keeps streaming alive when the
+ * screen is off, and the notification and Quick Settings buttons (passed to the page as
+ * `window.onNativeAction("mute" | "stop")`).
  */
 class MainActivity : Activity() {
     private lateinit var web: WebView
@@ -100,6 +101,11 @@ class MainActivity : Activity() {
             }
         }
         web.addJavascriptInterface(Bridge(), "Android")
+        StreamState.listener = { action ->
+            runOnUiThread {
+                web.evaluateJavascript("window.onNativeAction && window.onNativeAction(${JSONObject.quote(action)})", null)
+            }
+        }
 
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -181,6 +187,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        StreamState.listener = null
+        StreamState.streaming = false
+        StreamState.changed(this)
         stopService(Intent(this, StreamService::class.java))
         web.destroy()
         super.onDestroy()
@@ -205,8 +214,23 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun setStreaming(on: Boolean) {
             runOnUiThread {
+                StreamState.streaming = on
+                StreamState.changed(this@MainActivity)
                 val i = Intent(this@MainActivity, StreamService::class.java)
                 if (on) startForegroundService(i) else stopService(i)
+            }
+        }
+
+        /** Whether the phone sends its microphone, and whether it is muted: for the notification and the tile. */
+        @JavascriptInterface
+        fun setMicState(hasMic: Boolean, muted: Boolean) {
+            runOnUiThread {
+                StreamState.hasMic = hasMic
+                StreamState.muted = muted
+                StreamState.changed(this@MainActivity)
+                if (StreamState.streaming) {
+                    startService(Intent(this@MainActivity, StreamService::class.java).setAction(StreamService.ACTION_UPDATE))
+                }
             }
         }
 

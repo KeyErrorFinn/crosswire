@@ -50,5 +50,17 @@
             android:name=".StreamService"
             android:exported="false"
             android:foregroundServiceType="microphone|camera|mediaPlayback" />
+
+        <!-- Quick Settings tile: mute the phone's microphone, or open Crosswire. -->
+        <service
+            android:name=".MicTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

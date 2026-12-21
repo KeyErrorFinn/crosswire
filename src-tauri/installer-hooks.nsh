@@ -1,14 +1,20 @@
 ; Extra install/uninstall steps for the Crosswire NSIS installer (per-machine install, so it runs
 ; elevated):
-;   * registers the virtual camera DLL (HKLM COM class) so Windows' Frame Server can load it
-;   * adds a Windows Firewall rule for the app (pairing port + dynamic UDP media ports)
+;   * registers the virtual camera DLL (HKLM COM class) so Windows' Frame Server can load it; on Windows 10, which
+;     has no Frame Server virtual cameras, also registers the DLL's DirectShow filter (regsvr32), which apps list
+;   * adds a Windows Firewall rule for the app (pairing port + dynamic UDP media ports) and one that lets
+;     PCs on the local network ping this one (for the network check before connecting)
 ;   * prepares a log folder for the virtual camera
+;   * keeps a copy of this installer, so the app can hand it to another PC ("update from the other PC")
+;   * stops the optional background service while files are replaced, and removes it on uninstall
 
 !define VCAM_CLSID "{5B7C2E6A-3F1D-4C8B-9A52-6D0E1F4B7A31}"
 ; Names that live in machine-wide namespaces carry the owner's name, so another program that is also called
 ; "Crosswire" cannot clash with them (or have its firewall rule deleted by "delete rule name=...").
 !define FW_RULE "KeyErrorFinn Crosswire"
 !define FW_RULE_LEGACY "Crosswire"
+!define FW_PING_RULE "KeyErrorFinn Crosswire (network check)"
+!define SERVICE_NAME "KeyErrorFinnCrosswire"
 !define DATA_VENDOR "KeyErrorFinn"
 !define DATA_APP "Crosswire"
 
@@ -47,6 +53,10 @@
   ; The camera service keeps the virtual camera DLL loaded; release it so an update can replace the file.
   nsExec::Exec 'net stop FrameServer'
   Pop $0
+  ; The optional background service runs the app's exe: stop it so the file can be replaced.
+  nsExec::Exec 'sc stop ${SERVICE_NAME}'
+  Pop $0
+  Sleep 1500
 
   !insertmacro RemoveOldProduct "Multi-PC Streamer" multipc
   !insertmacro RemoveOldProduct "Patchbay" patchbay
@@ -57,6 +67,13 @@
   WriteRegStr HKLM "SOFTWARE\Classes\CLSID\${VCAM_CLSID}" "" "Crosswire Virtual Camera"
   WriteRegStr HKLM "SOFTWARE\Classes\CLSID\${VCAM_CLSID}\InprocServer32" "" "$INSTDIR\crosswire_vcam.dll"
   WriteRegStr HKLM "SOFTWARE\Classes\CLSID\${VCAM_CLSID}\InprocServer32" "ThreadingModel" "Both"
+  ; Windows 10 (builds below 22000): the DirectShow filter. Sysnative reaches the 64-bit regsvr32 from this 32-bit
+  ; installer.
+  ReadRegStr $0 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentBuildNumber"
+  ${If} $0 < 22000
+    nsExec::Exec '"$WINDIR\Sysnative\regsvr32.exe" /s "$INSTDIR\crosswire_vcam.dll"'
+    Pop $1
+  ${EndIf}
 
   ; Log folder. The Frame Server runs as LocalService (S-1-5-19); ordinary users may read the log.
   ReadEnvStr $0 ProgramData
@@ -78,6 +95,19 @@
   Pop $1
   nsExec::Exec 'netsh advfirewall firewall add rule name="${FW_RULE}" dir=in action=allow program="$INSTDIR\${MAINBINARYNAME}.exe" enable=yes profile=any remoteip=localsubnet'
   Pop $1
+  ; Pings (ICMP echo requests) from the local subnet only: the other PC's network check measures with them.
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="${FW_PING_RULE}"'
+  Pop $1
+  nsExec::Exec 'netsh advfirewall firewall add rule name="${FW_PING_RULE}" dir=in action=allow protocol=icmpv4:8,any enable=yes profile=any remoteip=localsubnet'
+  Pop $1
+
+  ; A copy of this installer, which the app can hand to a paired PC that has an older version.
+  CreateDirectory "$INSTDIR\installer"
+  CopyFiles /SILENT "$EXEPATH" "$INSTDIR\installer\Crosswire-setup.exe"
+
+  ; The background service (if it was turned on) uses the new files from now on.
+  nsExec::Exec 'sc start ${SERVICE_NAME}'
+  Pop $1
 
   nsExec::Exec 'net start FrameServer'
   Pop $1
@@ -86,6 +116,21 @@
 !macro NSIS_HOOK_PREUNINSTALL
   nsExec::Exec 'net stop FrameServer'
   Pop $0
+  ; Remove the optional background service (the app's own helper does it, with its settings file), unless this
+  ; uninstall is only part of an update; then just stop it so its exe can be replaced.
+  ${If} $UpdateMode <> 1
+    nsExec::Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --service-uninstall'
+    Pop $0
+  ${Else}
+    nsExec::Exec 'sc stop ${SERVICE_NAME}'
+    Pop $0
+  ${EndIf}
+  Delete "$INSTDIR\installer\Crosswire-setup.exe"
+  RMDir "$INSTDIR\installer"
+  ; The Windows 10 DirectShow filter (does nothing where it was never registered; an update registers it again).
+  IfFileExists "$INSTDIR\crosswire_vcam.dll" 0 +3
+    nsExec::Exec '"$WINDIR\Sysnative\regsvr32.exe" /u /s "$INSTDIR\crosswire_vcam.dll"'
+    Pop $0
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
@@ -95,9 +140,14 @@
   Pop $0
   nsExec::Exec 'netsh advfirewall firewall delete rule name="${FW_RULE_LEGACY}" program="$INSTDIR\${MAINBINARYNAME}.exe"'
   Pop $0
-  ReadEnvStr $0 ProgramData
-  RMDir /r "$0\${DATA_VENDOR}\${DATA_APP}"
-  RMDir "$0\${DATA_VENDOR}"
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="${FW_PING_RULE}"'
+  Pop $0
+  ; The data folder also holds the background service's settings: keep it when this is only part of an update.
+  ${If} $UpdateMode <> 1
+    ReadEnvStr $0 ProgramData
+    RMDir /r "$0\${DATA_VENDOR}\${DATA_APP}"
+    RMDir "$0\${DATA_VENDOR}"
+  ${EndIf}
   nsExec::Exec 'net start FrameServer'
   Pop $0
 !macroend

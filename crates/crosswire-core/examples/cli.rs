@@ -14,6 +14,7 @@
 //!   --system-device <id>  --mic-device <id>   device ids from `cli devices`
 //!   --system-tone / --mic-tone  send a quiet test tone instead of capturing a device
 //!   --system-wav <f> / --mic-wav <f>   record received audio to a file instead of playing it
+//!   --name <NAME>   the name the other side sees (default: this computer's name), e.g. two test PCs on one machine
 
 use crosswire_core::audio::{self, Flow};
 use crosswire_core::session::{self, SessionConfig, SessionEvent, SinkKind, SourceKind, StreamConfig};
@@ -93,6 +94,9 @@ fn config(args: &[String]) -> anyhow::Result<SessionConfig> {
         cfg.port = p;
     }
     cfg.pin = arg(args, "--code");
+    if let Some(name) = arg(args, "--name") {
+        cfg.name = name;
+    }
     cfg.allow_loopback = flag(args, "--loopback");
     Ok(cfg)
 }

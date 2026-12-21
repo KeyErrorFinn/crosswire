@@ -6,6 +6,31 @@ that changes what people see.
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-21
+
+- **Which apps use your microphone.** Under a received microphone, the apps recording from the virtual cable right now.
+- **Tray menu.** Saved PCs to connect to; while streaming, Mute microphone and Stop.
+- **Wake-on-LAN.** A saved PC that doesn't answer is woken, and Crosswire connects when it appears.
+- **Test sound.** A bell button plays two short notes on the other side.
+- **Lip sync.** A received microphone is held back to match a received webcam (Settings, on by default).
+- **Music quality.** Sent sound at 128, 256 or 510 kbit/s.
+- **Bluetooth warning** for a headset's Hands-Free device.
+- **Network check.** Round trip, loss and jitter to the other PC before connecting, with a tip for Wi-Fi.
+- **Pairing code and known PCs.** Both sides show the same six digits; a saved PC that answers with another ID gets a
+  warning.
+- **Update from the other PC.** Fetch a newer Crosswire's installer from the paired PC, checked, installed on request.
+- **Wait before anyone signs in.** An optional Windows service waits for a PC before anyone signs in.
+- **Phone:** Mute and Stop in the notification, a Quick Settings tile, and a document camera button (photo to the PC's
+  clipboard and Pictures\Crosswire).
+- **Windows 10 camera.** On Windows 10 "Crosswire Camera" is a DirectShow camera for Zoom, Teams, browsers and OBS.
+- **Ready for signing.** `scripts/build-installer.ps1` signs with Microsoft's Artifact Signing when its details are set
+  (docs/SIGNING.md).
+- **Follow the window in front.** Stay connected to several VMs or remote PCs; the one whose window is in front gets
+  the microphone and webcam (Settings, Several VMs).
+- **Camera off lets go of the camera.** A muted webcam closes the camera (its light goes out) and sends black, so
+  another connection or app can use it.
+- The status pill no longer covers the name in a narrow window.
+
 ## 0.5.0 - 2026-12-21
 
 - **Saved PCs.** "Last connected" becomes a list of saved PCs, each with the set-up and devices used with it. Connect

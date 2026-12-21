@@ -682,3 +682,196 @@ async fn muting_a_stream_silences_it_at_the_other_end() {
     assert!(audible > 0.1, "tone missing before mute ({audible})");
     assert!(muted_peak < 0.01, "still audible after mute (peak {muted_peak})");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pairing_code_test_sound_and_update_from_the_peer() {
+    let dir = std::env::temp_dir().join("crosswire-e2e-extras");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("received.wav");
+    // A pretend installer, a few pieces long.
+    let installer = dir.join("Crosswire-setup.exe");
+    let payload: Vec<u8> = (0..300_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    std::fs::write(&installer, &payload).unwrap();
+
+    // Player: an older version that plays the sound.
+    let mut play_cfg = base_cfg(vec![wav_stream(StreamKind::SystemAudio, &wav)]);
+    play_cfg.app_version = Some("0.5.0".into());
+    play_cfg.device_id = Some("aaaaaaaaaaaaaaaa".into());
+    play_cfg.update_dir = dir.join("received");
+    let (ptx, mut prx) = tokio::sync::mpsc::unbounded_channel();
+    let player = start_listen(play_cfg, ptx);
+    let Some(SessionEvent::Listening { port, pin, .. }) =
+        wait_for(&mut prx, 5, |e| matches!(e, SessionEvent::Listening { .. })).await
+    else {
+        panic!("listener never started");
+    };
+
+    // Sender: a newer version that can hand over its installer; sends a quiet low tone.
+    let mut tone = tone_stream(StreamKind::SystemAudio, 300.0);
+    tone.source = SourceKind::Tone {
+        freq_hz: 300.0,
+        amplitude: 0.2,
+    };
+    let mut send_cfg = base_cfg(vec![tone]);
+    send_cfg.app_version = Some("0.6.0".into());
+    send_cfg.device_id = Some("bbbbbbbbbbbbbbbb".into());
+    send_cfg.update_file = Some(installer.clone());
+    let (stx, mut srx) = tokio::sync::mpsc::unbounded_channel();
+    let sender = start_connect(send_cfg, format!("127.0.0.1:{port}"), pin, stx);
+
+    let Some(SessionEvent::Negotiating {
+        pairing_code: send_code,
+        peer_id: send_peer,
+        update: send_update,
+        ..
+    }) = wait_for(&mut srx, 10, |e| matches!(e, SessionEvent::Negotiating { .. })).await
+    else {
+        panic!("sender never paired");
+    };
+    let Some(SessionEvent::Negotiating {
+        pairing_code: play_code,
+        peer_id: play_peer,
+        update: play_update,
+        test_sound,
+        ..
+    }) = wait_for(&mut prx, 10, |e| matches!(e, SessionEvent::Negotiating { .. })).await
+    else {
+        panic!("player never paired");
+    };
+    // Both sides show the same six digits.
+    assert!(send_code.as_deref().is_some_and(|c| c.len() == 7), "{send_code:?}");
+    assert_eq!(send_code, play_code);
+    assert_eq!(play_peer.as_deref(), Some("bbbbbbbbbbbbbbbb"));
+    assert_eq!(send_peer.as_deref(), Some("aaaaaaaaaaaaaaaa"));
+    // Only the older side is offered an update.
+    assert_eq!(play_update.as_deref(), Some("0.6.0"));
+    assert_eq!(send_update, None);
+    assert!(test_sound);
+
+    assert!(wait_for(&mut prx, 10, |e| matches!(e, SessionEvent::Streaming { .. }))
+        .await
+        .is_some());
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+
+    // The player asks for a test sound: the sender mixes the chime into what it sends.
+    player.test_sound();
+    // ... and for the installer.
+    player.request_update();
+    let Some(SessionEvent::UpdateReady { path, version }) =
+        wait_for(&mut prx, 15, |e| matches!(e, SessionEvent::UpdateReady { .. })).await
+    else {
+        panic!("the update never arrived");
+    };
+    assert_eq!(version, "0.6.0");
+    assert!(path.ends_with("Crosswire_0.6.0_x64-setup.exe"), "{path}");
+    assert_eq!(std::fs::read(&path).unwrap(), payload);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+
+    sender.stop();
+    let _ = wait_for(&mut prx, 5, |e| matches!(e, SessionEvent::Stopped { .. })).await;
+    player.join().await;
+    sender.join().await;
+
+    // The chime's first note (880 Hz) is in the recording, well above the tone-only level.
+    let pcm = read_wav_f32(&wav).unwrap();
+    let left: Vec<f32> = pcm.as_chunks::<2>().0.iter().map(|f| f[0]).collect();
+    let best = left
+        .as_chunks::<4800>()
+        .0
+        .iter()
+        .map(|w| goertzel(w, 880.0, 48_000.0))
+        .fold(0.0f64, f64::max);
+    println!("strongest 880 Hz window: {best:.3}");
+    assert!(best > 0.05, "test chime not heard (880 Hz magnitude {best})");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// "Follow the window in front": one PC connected to two at once, the microphone moving from one to the other by
+/// muting. Both connections run side by side and each mute only touches its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_pc_follows_two_peers_by_muting() {
+    let wavs = [
+        std::env::temp_dir().join("crosswire-follow-a.wav"),
+        std::env::temp_dir().join("crosswire-follow-b.wav"),
+    ];
+    let mut players = Vec::new();
+    let mut senders = Vec::new();
+    let mut player_rx = Vec::new();
+    for (i, wav) in wavs.iter().enumerate() {
+        let _ = std::fs::remove_file(wav);
+        let (ptx, mut prx) = tokio::sync::mpsc::unbounded_channel();
+        players.push(start_listen(
+            base_cfg(vec![wav_stream(StreamKind::Microphone, wav)]),
+            ptx,
+        ));
+        let Some(SessionEvent::Listening { port, pin, .. }) =
+            wait_for(&mut prx, 5, |e| matches!(e, SessionEvent::Listening { .. })).await
+        else {
+            panic!("listener {i} never started");
+        };
+        let (stx, mut srx) = tokio::sync::mpsc::unbounded_channel();
+        let sender = start_connect(
+            base_cfg(vec![tone_stream(StreamKind::Microphone, 1000.0)]),
+            format!("127.0.0.1:{port}"),
+            pin,
+            stx,
+        );
+        // The second PC is not in front yet.
+        sender.set_muted(StreamKind::Microphone, i == 1);
+        assert!(wait_for(&mut srx, 10, |e| matches!(e, SessionEvent::Streaming { .. }))
+            .await
+            .is_some());
+        senders.push(sender);
+        player_rx.push(prx);
+    }
+
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // The second PC's window comes to the front.
+    senders[0].set_muted(StreamKind::Microphone, true);
+    senders[1].set_muted(StreamKind::Microphone, false);
+    tokio::time::sleep(Duration::from_millis(2000)).await;
+    for s in &senders {
+        s.stop();
+    }
+    for prx in &mut player_rx {
+        wait_for(prx, 8, |e| matches!(e, SessionEvent::Stopped { .. })).await;
+    }
+    for p in players {
+        p.join().await;
+    }
+    for s in senders {
+        s.join().await;
+    }
+
+    let rate = 48_000.0;
+    let first = left_after_startup(&wavs[0]);
+    let audible = tone_strength(&first[..24_000.min(first.len())], 1000.0, rate);
+    let tail = &first[first.len().saturating_sub(36_000)..first.len() - 12_000];
+    let muted_peak = tail.iter().fold(0f32, |m, s| m.max(s.abs()));
+    assert!(
+        audible > 0.1,
+        "first PC did not hear the microphone while in front ({audible})"
+    );
+    assert!(
+        muted_peak < 0.01,
+        "first PC still hears it after the switch (peak {muted_peak})"
+    );
+
+    // The second recording starts silent; the tone appears after the switch and lasts to the end.
+    let second = read_wav_f32(&wavs[1]).unwrap();
+    let left: Vec<f32> = second.as_chunks::<2>().0.iter().map(|f| f[0]).collect();
+    let onset = left
+        .iter()
+        .position(|s| s.abs() > 0.05)
+        .expect("second PC never heard the microphone");
+    assert!(
+        onset >= 24_000,
+        "second PC heard the microphone before the switch (at {onset})"
+    );
+    let after = &left[onset + 12_000..left.len().saturating_sub(12_000)];
+    assert!(
+        tone_strength(after, 1000.0, rate) > 0.1,
+        "second PC's tone too weak after the switch"
+    );
+}

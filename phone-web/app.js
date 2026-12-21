@@ -7,7 +7,9 @@
 // Optional native hooks (window.Android, provided by the Kotlin app):
 //   scanQr()                 open the QR scanner; the result comes back through window.onQrScanned(text)
 //   setStreaming(bool)       start/stop the foreground service that keeps capture alive with the screen off
+//   setMicState(has, muted)  for the notification's Mute button and the Quick Settings tile
 //   deviceName()             friendly name of the phone
+// The app calls window.onNativeAction("mute" | "stop") for the notification and tile buttons.
 
 'use strict';
 
@@ -126,11 +128,17 @@ class Control {
     return item.msg;
   }
 
-  async send(msg) {
-    const m = JSON.stringify(msg);
-    const mac = await crypto.subtle.sign('HMAC', this.key, enc.encode(`p|${this.nonce}|${this.sendSeq}|${m}`));
-    this.sendSeq++;
-    this.ws.send(JSON.stringify({ m, mac: hex(mac) }));
+  // Messages go out one at a time, in the order of their sequence numbers (signing is asynchronous).
+  send(msg) {
+    const run = async () => {
+      const m = JSON.stringify(msg);
+      const mac = await crypto.subtle.sign('HMAC', this.key, enc.encode(`p|${this.nonce}|${this.sendSeq}|${m}`));
+      this.sendSeq++;
+      this.ws.send(JSON.stringify({ m, mac: hex(mac) }));
+    };
+    const p = (this.sending || Promise.resolve()).then(run);
+    this.sending = p.catch(() => {});
+    return p;
   }
 
   close() { try { this.ws.close(); } catch { /* already closed */ } }
@@ -263,7 +271,7 @@ async function startSession(hosts, port, code) {
 
   const { stream, tracks } = await captureFor(active);
   const pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: 'max-bundle' });
-  const s = { ctl, pc, stream, tracks, statsTimer: null, stopped: false, active, peerName: reply.name, hosts, port, code };
+  const s = { ctl, pc, stream, tracks, statsTimer: null, stopped: false, active, peerName: reply.name, hosts, port, code, features: reply.features || [] };
 
   const remoteAudio = $('remoteAudio');
   pc.ontrack = (ev) => {
@@ -410,6 +418,9 @@ function showLive(s) {
   $('micBtn').hidden = !s.tracks.audio;
   $('camBtn').hidden = $('flipBtn').hidden = !video;
   $('soundBtn').hidden = !has('system_audio', 'play');
+  // Document camera: a still photo for the PC's clipboard (PCs that understand it say so in their hello).
+  $('photoBtn').hidden = !video || !s.features.includes('photo');
+  android?.setMicState?.(!!s.tracks.audio, false);
   setCtl('micBtn', false, 'mic', 'mic-off', 'Mute', 'Unmute');
   setCtl('camBtn', false, 'video', 'video-off', 'Camera', 'Camera off');
   setCtl('soundBtn', $('remoteAudio').muted, 'volume', 'volume-off', 'Sound', 'Muted');
@@ -440,6 +451,56 @@ $('micBtn').onclick = () => {
   if (!a) return;
   a.enabled = !a.enabled;
   setCtl('micBtn', !a.enabled, 'mic', 'mic-off', 'Mute', 'Unmute');
+  android?.setMicState?.(true, !a.enabled);
+};
+// Notification and Quick Settings buttons.
+window.onNativeAction = (action) => {
+  if (action === 'mute') $('micBtn').click();
+  else if (action === 'stop') $('stopBtn').click();
+};
+
+// Photo: the camera's full resolution where the phone offers it, else the current video frame. Drawn on a canvas
+// so the picture is upright, then sent as a JPEG in pieces.
+const PHOTO_PIECE = 192 * 1024;
+async function takePhoto(track) {
+  let source = null;
+  if ('ImageCapture' in window) {
+    const ic = new ImageCapture(track);
+    try { source = await createImageBitmap(await ic.takePhoto()); } catch { /* not offered: use a video frame */ }
+    if (!source) { try { source = await ic.grabFrame(); } catch { /* fall back to the preview */ } }
+  }
+  const canvas = document.createElement('canvas');
+  const view = $('selfView');
+  const w = source ? source.width : view.videoWidth;
+  const h = source ? source.height : view.videoHeight;
+  if (!w || !h) throw new Error('the camera has no picture yet');
+  canvas.width = w;
+  canvas.height = h;
+  canvas.getContext('2d').drawImage(source || view, 0, 0, w, h);
+  source?.close?.();
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('could not make the picture'))), 'image/jpeg', 0.92));
+}
+$('photoBtn').onclick = async () => {
+  const s = session;
+  const v = s?.tracks.video;
+  if (!v || $('photoBtn').disabled) return;
+  $('photoBtn').disabled = true;
+  try {
+    const blob = await takePhoto(v);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const count = Math.ceil(bytes.length / PHOTO_PIECE);
+    for (let i = 0; i < count; i++) {
+      const piece = bytes.subarray(i * PHOTO_PIECE, (i + 1) * PHOTO_PIECE);
+      let bin = '';
+      for (let j = 0; j < piece.length; j += 0x8000) bin += String.fromCharCode(...piece.subarray(j, j + 0x8000));
+      await s.ctl.send({ type: 'photo_chunk', index: i, count, data: btoa(bin) });
+    }
+    toast("Photo sent: it is on the PC's clipboard.", '');
+  } catch (e) {
+    log(`Could not take the photo (${e.message || e}).`, 'warn');
+  } finally {
+    $('photoBtn').disabled = false;
+  }
 };
 $('camBtn').onclick = () => {
   const v = session?.tracks.video;
@@ -624,7 +685,7 @@ async function run(hosts, port, code, fromSaved = false) {
   setRunning(true);
   $('stage').classList.toggle('has-video', $('camSend').checked);
   $('liveTime').textContent = '--:--';
-  for (const id of ['micBtn', 'camBtn', 'flipBtn', 'torchBtn', 'soundBtn']) $(id).hidden = true;
+  for (const id of ['micBtn', 'camBtn', 'flipBtn', 'torchBtn', 'soundBtn', 'photoBtn']) $(id).hidden = true;
   let attempt = 0;
   let everConnected = false;
   let problem = null;

@@ -2,6 +2,8 @@
 # the firewall rule.
 # Run from a normal (non-admin) PowerShell:   .\scripts\build-installer.ps1
 # Output: target\release\bundle\nsis\Crosswire_<version>_x64-setup.exe
+# Signed with Microsoft's Artifact Signing when CROSSWIRE_SIGN_ENDPOINT, CROSSWIRE_SIGN_ACCOUNT and CROSSWIRE_SIGN_PROFILE
+# are set (see docs/SIGNING.md and scripts/sign-file.ps1); unsigned otherwise.
 # Compatible with Windows PowerShell 5.1. Needs Node.js (for npx) and internet access the first time
 # (downloads the Tauri CLI, the NSIS tool and the VB-CABLE package).
 $ErrorActionPreference = "Stop"
@@ -10,6 +12,32 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 # The installer bundles the virtual camera DLL.
 cargo build --release -p crosswire-vcam
 if ($LASTEXITCODE -ne 0) { throw "virtual camera build failed" }
+
+$signing = [bool]($env:CROSSWIRE_SIGN_ENDPOINT -and $env:CROSSWIRE_SIGN_ACCOUNT -and $env:CROSSWIRE_SIGN_PROFILE)
+$configs = @("--config", "src-tauri/installer.conf.json")
+if ($signing) {
+  $signScript = Join-Path $PSScriptRoot "sign-file.ps1"
+  # The DLL goes into the installer as a resource: sign it before it is packed.
+  & $signScript "target\release\crosswire_vcam.dll"
+  # Tauri signs the app, the uninstaller and the installer with the same script.
+  New-Item -ItemType Directory -Force "target\signing" | Out-Null
+  $signConf = @{
+    bundle = @{
+      windows = @{
+        signCommand = @{
+          cmd  = "powershell.exe"
+          args = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $signScript, "%1")
+        }
+      }
+    }
+  }
+  $signConfPath = "target\signing\sign.conf.json"
+  $signConf | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $signConfPath -Encoding ASCII
+  $configs += @("--config", $signConfPath)
+  Write-Host "Signing with Artifact Signing account $env:CROSSWIRE_SIGN_ACCOUNT."
+} else {
+  Write-Host "Not signing (CROSSWIRE_SIGN_* not set): the installer will be unsigned."
+}
 
 # The installer also carries VB-Audio's VB-CABLE driver package, unchanged, so the app can start VB-Audio's own setup
 # when someone needs a virtual microphone. VB-Audio allows this as long as people can see it is theirs and can donate
@@ -30,7 +58,10 @@ if ($cableHash -ne $cableSha256) {
 }
 Expand-Archive -Path $cableZip -DestinationPath (Join-Path $cableDir "pack") -Force
 
-npx --yes "@tauri-apps/cli@2" build --config src-tauri/installer.conf.json --bundles nsis
+npx --yes "@tauri-apps/cli@2" build @configs --bundles nsis
 if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
 
 Get-ChildItem "target\release\bundle\nsis\*.exe" | Select-Object Name, Length, LastWriteTime
+if ($signing) {
+  Get-ChildItem "target\release\bundle\nsis\*.exe" | Get-AuthenticodeSignature | Select-Object Path, Status
+}

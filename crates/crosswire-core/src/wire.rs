@@ -82,6 +82,13 @@ pub enum Message {
         /// leave it out, and they ignore it when we send it, so it needs no new protocol version.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         features: Vec<String>,
+        /// The app's version ("0.6.0"), so the other side can offer an update. Optional like `features`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app_version: Option<String>,
+        /// A random id this installation keeps, so a saved PC can be recognised again (and a different one
+        /// noticed). Optional like `features`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device_id: Option<String>,
     },
     /// `kinds` lists the streams in m-line order so the answering side can map them.
     Offer {
@@ -105,14 +112,60 @@ pub enum Message {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         total_ms: Option<f32>,
     },
+    /// "Play a test chime in the sound you send me" (only to a peer that listed [`FEATURE_TEST_SOUND`]).
+    TestSound,
+    /// "Send me your installer" (only to a peer that listed [`FEATURE_UPDATE`]).
+    UpdateRequest,
+    /// One piece of the installer, base64. `offset` is where it goes, `total` the whole size in bytes.
+    UpdateChunk {
+        offset: u64,
+        total: u64,
+        data: String,
+    },
+    /// The installer is complete; `sha256` (hex) lets the receiver check it arrived intact.
+    UpdateEnd {
+        sha256: String,
+    },
+    /// One piece of a photo from the phone (JPEG, base64), `index` of `count` (only to a PC that listed
+    /// [`FEATURE_PHOTO`]).
+    PhotoChunk {
+        index: u32,
+        count: u32,
+        data: String,
+    },
 }
 
 /// In `Hello.features`: this side sends and understands [`Message::Latency`].
 pub const FEATURE_LATENCY: &str = "latency";
+/// In `Hello.features`: this side plays a chime into its sent sound on [`Message::TestSound`].
+pub const FEATURE_TEST_SOUND: &str = "test_sound";
+/// In `Hello.features`: this side can hand over its installer ([`Message::UpdateRequest`]).
+pub const FEATURE_UPDATE: &str = "update";
+/// In `Hello.features`: this side takes photos from a phone ([`Message::PhotoChunk`]).
+pub const FEATURE_PHOTO: &str = "photo";
 
-/// The extras this build understands, for `Hello.features`.
-pub fn our_features() -> Vec<String> {
-    vec![FEATURE_LATENCY.to_string()]
+/// The extras this build understands, for `Hello.features`. `can_share_update`: an installer is at hand.
+pub fn our_features(can_share_update: bool) -> Vec<String> {
+    let mut f = vec![
+        FEATURE_LATENCY.to_string(),
+        FEATURE_TEST_SOUND.to_string(),
+        FEATURE_PHOTO.to_string(),
+    ];
+    if can_share_update {
+        f.push(FEATURE_UPDATE.to_string());
+    }
+    f
+}
+
+/// Is version `a` ("0.6.0") newer than `b`? Anything that isn't three numbers is never newer.
+pub fn version_newer(a: &str, b: &str) -> bool {
+    fn parse(v: &str) -> Option<[u32; 3]> {
+        let core = v.trim().trim_start_matches('v').split(['-', '+']).next()?;
+        let mut it = core.split('.').map(|p| p.parse::<u32>().ok());
+        let v = [it.next()??, it.next()??, it.next()??];
+        it.next().is_none().then_some(v)
+    }
+    matches!((parse(a), parse(b)), (Some(x), Some(y)) if x > y)
 }
 
 pub struct SecureChannel<S> {
@@ -125,6 +178,8 @@ pub struct SecureChannel<S> {
     /// Bytes read but not yet a whole frame. [`SecureChannel::recv`] keeps them here so it can be cancelled (in a
     /// `select!`) between reads without losing part of a frame.
     rbuf: Vec<u8>,
+    /// Short code both sides derive from the session key (see [`SecureChannel::pairing_code`]).
+    code: String,
 }
 
 fn nonce(dir: u8, ctr: u64) -> Nonce {
@@ -173,7 +228,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
             send_ctr: 0,
             recv_ctr: 0,
             rbuf: Vec::new(),
+            code: pairing_code(&key),
         })
+    }
+
+    /// A six-digit code ("482 913") that both ends of this connection show. It comes from the key the PIN
+    /// exchange produced, so it matches only if both PCs really talk to each other and nobody sits in between.
+    pub fn pairing_code(&self) -> &str {
+        &self.code
     }
 
     pub async fn send(&mut self, msg: &Message) -> Result<()> {
@@ -229,6 +291,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
     }
 }
 
+/// The code shown by [`SecureChannel::pairing_code`]: six digits from a hash of the session key.
+fn pairing_code(key: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"crosswire/pairing-code");
+    h.update(key);
+    let d = h.finalize();
+    let n = u32::from_be_bytes([d[0], d[1], d[2], d[3]]) % 1_000_000;
+    format!("{:03} {:03}", n / 1000, n % 1000)
+}
+
 /// Random numeric PIN, e.g. "482913".
 pub fn generate_pin() -> String {
     use rand::RngExt;
@@ -249,6 +322,8 @@ mod tests {
             SecureChannel::establish(b, "123456", false)
         );
         let (mut l, mut c) = (l.unwrap(), c.unwrap());
+        assert_eq!(l.pairing_code(), c.pairing_code(), "both ends show the same code");
+        assert_eq!(l.pairing_code().len(), 7);
         let streams = vec![StreamIntent {
             kind: StreamKind::SystemAudio,
             role: Role::Send,
@@ -257,14 +332,22 @@ mod tests {
             version: 2,
             name: "vm".into(),
             streams: streams.clone(),
-            features: our_features(),
+            features: our_features(false),
+            app_version: Some("0.6.0".into()),
+            device_id: None,
         })
         .await
         .unwrap();
         match l.recv().await.unwrap() {
-            Message::Hello { streams: got, name, .. } => {
+            Message::Hello {
+                streams: got,
+                name,
+                app_version,
+                ..
+            } => {
                 assert_eq!(got, streams);
                 assert_eq!(name, "vm");
+                assert_eq!(app_version.as_deref(), Some("0.6.0"));
             }
             m => panic!("unexpected {m:?}"),
         }
@@ -280,6 +363,11 @@ mod tests {
             SecureChannel::establish(b, "654321", false)
         );
         let (mut l, mut c) = (l.unwrap(), c.unwrap()); // SPAKE2 itself completes...
+        assert_ne!(
+            l.pairing_code(),
+            c.pairing_code(),
+            "different PINs give different codes"
+        );
         c.send(&Message::Bye).await.unwrap();
         assert!(l.recv().await.is_err()); // ...but nothing decrypts
     }
@@ -325,7 +413,12 @@ mod tests {
     fn hello_features_are_optional_both_ways() {
         let old = r#"{"type":"hello","version":3,"name":"STUDIO-PC","streams":[]}"#;
         match serde_json::from_str::<Message>(old).unwrap() {
-            Message::Hello { features, .. } => assert!(features.is_empty()),
+            Message::Hello {
+                features,
+                app_version,
+                device_id,
+                ..
+            } => assert!(features.is_empty() && app_version.is_none() && device_id.is_none()),
             m => panic!("unexpected {m:?}"),
         }
         #[derive(Deserialize)]
@@ -342,11 +435,55 @@ mod tests {
             version: PROTOCOL_VERSION,
             name: "STUDIO-PC".into(),
             streams: vec![],
-            features: our_features(),
+            features: our_features(true),
+            app_version: Some("0.6.0".into()),
+            device_id: Some("0123456789abcdef".into()),
         })
         .unwrap();
         assert!(ours.contains("\"latency\""), "{ours}");
+        assert!(ours.contains("\"update\""), "{ours}");
         assert!(serde_json::from_str::<OldMessage>(&ours).is_ok());
+    }
+
+    #[test]
+    fn versions_compare_by_number() {
+        assert!(version_newer("0.6.0", "0.5.0"));
+        assert!(version_newer("0.10.0", "0.9.3"));
+        assert!(version_newer("v1.0.0", "0.99.99"));
+        assert!(!version_newer("0.5.0", "0.5.0"));
+        assert!(!version_newer("0.5.0", "0.6.0"));
+        assert!(!version_newer("0.6", "0.5.0"), "not three numbers");
+        assert!(!version_newer("0.6.0; rm -rf", "0.5.0"));
+    }
+
+    /// The new messages round-trip, and a chunk carries what it says.
+    #[test]
+    fn new_messages_round_trip() {
+        for m in [
+            Message::TestSound,
+            Message::UpdateRequest,
+            Message::UpdateChunk {
+                offset: 65536,
+                total: 6_000_000,
+                data: "AAEC".into(),
+            },
+            Message::UpdateEnd {
+                sha256: "ab".repeat(32),
+            },
+            Message::PhotoChunk {
+                index: 1,
+                count: 3,
+                data: "AAEC".into(),
+            },
+        ] {
+            let json = serde_json::to_string(&m).unwrap();
+            let back: Message = serde_json::from_str(&json).unwrap();
+            assert_eq!(serde_json::to_string(&back).unwrap(), json);
+        }
+        assert_eq!(
+            serde_json::to_string(&Message::TestSound).unwrap(),
+            r#"{"type":"test_sound"}"#
+        );
     }
 
     fn intent(kind: StreamKind, role: Role) -> StreamIntent {
