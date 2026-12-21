@@ -30,12 +30,15 @@ generated stand-in for the webcam picture. They contain no real computer, addres
 
 <p>
   <a href="assets/screenshots/pc-home.png"><img src="assets/screenshots/pc-home.png" width="360" alt="Set-up screen: three presets, per-stream Off, Send and Receive switches, and PCs found on the network"></a>
-  <a href="assets/screenshots/pc-live.png"><img src="assets/screenshots/pc-live.png" width="360" alt="A running session with level meters, bit rates, buffer size and the received webcam"></a>
+  <a href="assets/screenshots/pc-live.png"><img src="assets/screenshots/pc-live.png" width="360" alt="A running session with level meters, bit rates, the end-to-end delay of each stream and the received webcam"></a>
 </p>
 <p>
   <a href="assets/screenshots/pc-pairing.png"><img src="assets/screenshots/pc-pairing.png" width="240" alt="Waiting for a PC, with the 6-digit PIN shown"></a>
-  <a href="assets/screenshots/pc-settings.png"><img src="assets/screenshots/pc-settings.png" width="240" alt="Settings: virtual camera, VB-Cable and firewall checks"></a>
+  <a href="assets/screenshots/pc-settings.png"><img src="assets/screenshots/pc-settings.png" width="240" alt="Settings: theme, Low delay or Smooth, the mini window, pairing and start-up"></a>
   <a href="assets/screenshots/pc-light.png"><img src="assets/screenshots/pc-light.png" width="240" alt="The light theme"></a>
+</p>
+<p>
+  <a href="assets/screenshots/pc-mini.png"><img src="assets/screenshots/pc-mini.png" width="404" alt="The mini window: the other PC, the time, a mute key per stream, and Stop"></a>
 </p>
 <p>
   <a href="assets/screenshots/phone-setup.png"><img src="assets/screenshots/phone-setup.png" width="160" alt="Phone app before connecting: choose microphone, webcam or headphones"></a>
@@ -48,13 +51,15 @@ A session carries any mix of three **streams** over one pairing. For each one, o
 
 | Stream | **Lend my devices** (the PC with your real headphones, mic and webcam) | **Borrow devices** (typically a VM) |
 |---|---|---|
-| **Sound** (headphones) | **receive**: play on the headphones | **send**: the VM's system sound (WASAPI loopback, no driver) |
-| **Microphone** | **send** the real microphone | **receive**: play into a virtual cable such as VB-Cable's "CABLE Input" |
-| **Webcam** | **send** (Media Foundation capture, H.264) | **receive**: shown in the app and as the Windows camera **"Crosswire Camera"** |
+| **Sound** (headphones) | **receive**: play on the headphones | **send**: the VM's system sound (WASAPI loopback, no driver), or just one app's |
+| **Microphone** | **send** the real microphone | **receive**: play into a virtual cable such as VB-CABLE's "CABLE Input" |
+| **Webcam** | **send** (Media Foundation capture, H.264 on the graphics card when it can, 720p or 1080p) | **receive**: shown in the app and as the Windows camera **"Crosswire Camera"** (1080p or 720p) |
 
-Apps in the VM then pick **"CABLE Output"** as their microphone and **"Crosswire Camera"** as their camera. VB-Cable is
-bring-your-own ([vb-audio.com/Cable](https://vb-audio.com/Cable/)); the app preselects "CABLE Input" for a received
-microphone when it finds it. The interface has three one-click set-ups: **Lend my devices**, **Borrow devices** and
+Apps in the VM then pick **"CABLE Output"** as their microphone and **"Crosswire Camera"** as their camera. The
+installer carries VB-Audio's free **VB-CABLE** package unchanged; where it is missing, the app shows an **Install
+VB-CABLE** button that starts VB-Audio's own setup (one Windows permission prompt). VB-CABLE comes from
+[www.vb-cable.com](https://vb-cable.com/) and is donationware: all participations are welcome. The app preselects "CABLE
+Input" for a received microphone when it finds it. The interface has three one-click set-ups: **Lend my devices**, **Borrow devices** and
 **Use my phone**, and the connect panel follows the one you pick: the lending PC dials, the borrowing PC waits with a PIN,
 the phone set-up shows a QR code. If only one direction gets through your network, one link swaps who dials. Each Off /
 Send / Receive switch shows its direction: an orange arrow going out for Send, a steel-blue arrow coming in for Receive.
@@ -64,19 +69,39 @@ Send / Receive switch shows its direction: an orange arrow going out for Send, a
 - **Connections heal themselves.** If the network drops or a PC sleeps, the waiting side keeps its PIN open and the
   connecting side redials by itself (for about two minutes). Stop, from either side, ends the session for good. Unplugged
   audio devices are retried every second (silence is sent meanwhile) and the app follows Windows' default device.
-- **Always-on pairing.** "Keep the same PIN" and "Keep the same phone code", plus a one-click **Reconnect** to the last
-  PC. Start with Windows into the notification area and automatically wait for a PC, reconnect to the last one or wait
-  for the phone. Closing the window keeps streaming in the tray (Open / Stop streaming / Quit).
+- **Saved PCs.** Every PC you connect to is saved with the set-up and devices you used; one click on **Connect**
+  dials it again (at the address it has now, if it moved). Rename or remove them with the pencil.
+- **Always-on pairing.** "Keep the same PIN" and "Keep the same phone code". Start with Windows into the notification
+  area and automatically wait for a PC, connect to a saved PC or wait for the phone. Closing the window keeps streaming
+  in the tray (Open / Stop streaming / Quit).
+- **A suggestion in a VM.** In a VM (Hyper-V, VMware, VirtualBox, Parallels, Xen, QEMU/KVM or a cloud VM) or a Citrix
+  or Remote Desktop session, **Borrow devices** is marked "Suggested" and picked on the first start. Any set-up can
+  still be chosen.
 - **Mute without stopping.** Each running stream has a mute button. A muted sound or microphone sends silence, a muted
   webcam sends black, and received sound is silenced locally. The stream and its clock keep running, so unmuting is
   instant.
-- **Live numbers.** Level meters, bit rate, buffer size and delay per stream, connection quality, a timer and the
-  received webcam. An activity drawer and toasts replace the raw log. Light, dark or system theme.
-- **Low delay.** Opus in 10 ms frames, a small adaptive playout buffer (30 ms target) with gentle resampling for clock
-  drift, and Opus packet-loss concealment.
+- **Change devices while streaming.** Pick another microphone, output or webcam during a session and the stream moves
+  to it at once, without reconnecting. If the new device will not open, it stays on the one it had and says so.
+- **Live numbers.** Level meters, bit rate and the **end-to-end delay** per stream (from the sound or picture on one
+  side to the speaker or screen on the other: capture and encoding, network, buffer and output device, each measured
+  where it happens; hover for the parts), connection quality, a timer and the received webcam. An activity drawer and
+  toasts replace the raw log. Light, dark or system theme.
+- **Low delay or Smooth.** Settings, While streaming: **Low delay** plays what arrives as soon as it can; **Smooth**
+  keeps more in reserve (sound at least 60 ms, video about 120 ms) for Wi-Fi and busy networks. It applies at once.
+- **A better microphone.** "Reduce background noise" (RNNoise, on this PC, no cloud) and "Even out my volume" (automatic
+  level with a soft limiter), a **Test** button with a level meter that works without connecting, and a volume slider
+  for each received sound (0 to 200 %).
+- **Mini window.** While a session runs, a small bar with the peer, the time, a mute key per stream and Stop appears
+  when Crosswire is minimised or in the tray. Drag it anywhere; it remembers where. Its close button hides it until the
+  next session, and Settings can show it always or never.
+- **The webcam on the graphics card.** H.264 is encoded by the graphics card (NVIDIA, AMD or Intel, through Media
+  Foundation) when there is one, else by OpenH264; 1080p at 30 fps is a choice. When the network loses packets the
+  webcam's bit rate steps down, and climbs back when it is clean.
+- **Low delay.** Opus in 10 ms frames, a playout buffer that sizes itself to the jitter it measures (about 20 ms on a
+  steady network, more on Wi-Fi or a busy VM) with gentle resampling for clock drift, and Opus packet-loss concealment.
 - **Finds PCs by itself** with mDNS (`_crosswire._tcp`); typing an address is the fallback (needed behind NAT).
-- **Checks its own set-up.** The settings drawer checks the virtual camera, VB-Cable and the firewall rule, and offers
-  "Fix firewall now" with one Windows permission prompt.
+- **Checks its own set-up.** The settings drawer checks the virtual camera, VB-CABLE and the firewall rule, and offers
+  "Fix firewall now" and "Install" (VB-CABLE) with one Windows permission prompt each.
 
 ### The phone
 
@@ -97,7 +122,8 @@ The phone then shows up on the PC as a normal virtual microphone (through VB-Cab
 
 `crates/crosswire-vcam` is a small COM DLL that Windows' Frame Server loads as a camera source (`MFCreateVirtualCamera`).
 While a webcam stream is being received, the app registers the camera **"Crosswire Camera"** and feeds it decoded frames
-through shared memory; Teams, Zoom, Chrome, OBS and the rest see an ordinary 1280×720 camera. The installer registers
+through shared memory; Teams, Zoom, Chrome, OBS and the rest see an ordinary camera that offers 1920×1080 and
+1280×720 (the app writes frames at their own size and the DLL scales them to the size the camera app picked). The installer registers
 it. Without the installer you can do it by hand on the PC that *receives* the webcam, as administrator:
 `.\scripts\install-vcam.ps1 -Source .\target\release\crosswire_vcam.dll` (`uninstall-vcam.ps1` removes it).
 
@@ -106,8 +132,9 @@ it. Without the installer you can do it by hand on the PC that *receives* the we
 - **PC app:** Windows 11 (x64) with the WebView2 runtime (it ships with Windows 11). The virtual camera needs Windows 11;
   sound and microphone work wherever WASAPI does.
 - **Phone app:** Android 8 or newer.
-- **For a virtual microphone in a VM:** a virtual audio cable such as [VB-Cable](https://vb-audio.com/Cable/) (install it
-  yourself; it is not bundled).
+- **For a virtual microphone in a VM:** a virtual audio cable. The installer carries VB-Audio's
+  [VB-CABLE](https://vb-cable.com/) and the app installs it when you press **Install VB-CABLE** (Windows may ask to
+  restart). Uninstalling Crosswire leaves VB-CABLE installed; remove it with VB-Audio's setup from their site.
 - **A network that lets devices talk to each other.** Wi-Fi "client isolation" or guest networks block it. Hyper-V's
   *Default Switch* is NAT: the host can reach the VM, other PCs cannot, and mDNS usually doesn't cross, so type the
   host's address in the VM (the VM dials out, which works through NAT) or use an External switch.
@@ -205,8 +232,9 @@ or GUIDs, not product names, and stay as they are. If the virtual camera misbeha
 ## Repository layout
 
 ```
-crates/crosswire-core/   All logic: audio (WASAPI), codec (Opus), jitter (playout buffer), wire (pairing and encrypted control
-                         channel), phone (phone pairing), transport (str0m), discovery (mDNS), camera and video, firewall, vcam, session
+crates/crosswire-core/   All logic: audio (WASAPI), codec (Opus), jitter (playout buffer), voice (noise reduction, level), wire
+                         (pairing and encrypted control channel), phone (phone pairing), transport (str0m), discovery (mDNS),
+                         camera, video and hwenc (H.264), firewall, system (VM check), vcam, session
 crates/crosswire-vcam/   The virtual camera COM DLL
 src-tauri/               Tauri 2 app: a thin command layer over crosswire-core, tray, installer config and NSIS hooks
 ui/                      PC interface: plain HTML, CSS and JS, no build step, free to restyle

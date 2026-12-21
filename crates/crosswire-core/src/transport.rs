@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
@@ -41,6 +41,13 @@ pub enum PeerEvent {
     /// The peer asked for a fresh keyframe on this (sending) video stream.
     KeyframeRequest {
         stream: usize,
+    },
+    /// Round trip to the peer, measured about once a second (ICE keep-alives on the pair in use).
+    RoundTrip(Duration),
+    /// Share of the packets of a stream we send that the peer reported lost, about once a second.
+    SendLoss {
+        stream: usize,
+        fraction: f32,
     },
 }
 
@@ -114,6 +121,8 @@ impl RtcPeer {
             .enable_h264(true)
             .set_reordering_size_audio(4)
             .set_reordering_size_video(16)
+            // Round trip and loss readings for the delay readout and the video bitrate.
+            .set_stats_interval(Some(Duration::from_secs(1)))
             .build(Instant::now());
 
         let (net_tx, net_rx) = mpsc::channel(512);
@@ -354,6 +363,20 @@ impl RtcPeer {
                             let _ = events.send(PeerEvent::KeyframeRequest { stream });
                         }
                     }
+                    Event::PeerStats(ps) => {
+                        let rtt = ps
+                            .selected_candidate_pair
+                            .and_then(|p| p.current_round_trip_time)
+                            .or(ps.rtt);
+                        if let Some(rtt) = rtt {
+                            let _ = events.send(PeerEvent::RoundTrip(rtt));
+                        }
+                    }
+                    Event::MediaEgressStats(es) => {
+                        if let (Some(stream), Some(fraction)) = (self.slot_of(es.mid), es.loss) {
+                            let _ = events.send(PeerEvent::SendLoss { stream, fraction });
+                        }
+                    }
                     Event::MediaData(d) => {
                         let Some(stream) = self.slot_of(d.mid) else { continue };
                         let _ = events.send(PeerEvent::Packet(RxPacket {
@@ -503,11 +526,16 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
-        while let Ok(PeerEvent::Packet(p)) = a_ev.try_recv() {
-            a_pk.push(p);
+        // Round-trip and loss readings arrive among the packets; skip them.
+        while let Ok(ev) = a_ev.try_recv() {
+            if let PeerEvent::Packet(p) = ev {
+                a_pk.push(p);
+            }
         }
-        while let Ok(PeerEvent::Packet(p)) = b_ev.try_recv() {
-            b_pk.push(p);
+        while let Ok(ev) = b_ev.try_recv() {
+            if let PeerEvent::Packet(p) = ev {
+                b_pk.push(p);
+            }
         }
 
         // B must see only stream 0 (40-byte payloads), A only stream 1 (30-byte payloads).

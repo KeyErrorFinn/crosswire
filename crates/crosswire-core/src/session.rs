@@ -28,20 +28,27 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tracing::{debug, info, warn};
 
-use crate::audio::{self, CaptureSource, Flow, Meter};
+use crate::audio::{self, CaptureSource, Flow, Gauge, Meter};
 use crate::camera;
 use crate::codec::{AudioDecoder, AudioEncoder, Profile, FRAME_SAMPLES, FRAME_VALUES};
+use crate::device::DeviceSlot;
 use crate::discovery::Discovery;
 use crate::jitter::{Playout, PlayoutConfig};
 use crate::phone::{self, WsChannel};
 use crate::transport::{local_ipv4_addrs, PeerEvent, RtcPeer, RxPacket};
 use crate::video::{self, VideoDecoder, VideoEncoder, VideoSink};
-use crate::wire::{generate_pin, negotiate, Message, Role, SecureChannel, StreamIntent, StreamKind, PROTOCOL_VERSION};
+use crate::voice::Voice;
+use crate::wire::{
+    generate_pin, negotiate, our_features, Message, Role, SecureChannel, StreamIntent, StreamKind, FEATURE_LATENCY,
+    PROTOCOL_VERSION,
+};
 
 pub const DEFAULT_PORT: u16 = 47800;
 const MAX_PIN_FAILURES: u32 = 5;
 const MAX_RECONNECT_ATTEMPTS: u32 = 40;
 const MUSIC_BITRATE: i32 = 128_000;
+/// Lowest bitrate the webcam is turned down to when the network is short of capacity.
+const MIN_VIDEO_BPS: u32 = 600_000;
 const VOICE_BITRATE: i32 = 48_000;
 
 #[derive(Debug, Clone)]
@@ -182,6 +189,47 @@ pub struct SessionConfig {
     crash: Arc<AtomicBool>,
     /// Per stream kind: muted by the user (see [`SessionHandle::set_muted`]). Survives reconnects.
     mutes: Arc<Mutes>,
+    /// Per stream kind: the device in use, changeable while streaming (see [`SessionHandle::set_device`]).
+    /// Survives reconnects.
+    devices: Arc<Devices>,
+    /// Live settings (delay mode, microphone clean-up, volume). The app keeps one for its whole run and
+    /// hands it to every session, so a change applies at once and to the next session too.
+    pub tuning: Arc<Tuning>,
+}
+
+/// Settings the user can change at any moment; running streams pick them up straight away.
+#[derive(Debug)]
+pub struct Tuning {
+    /// Keep larger buffers for fewer dropouts, at the cost of delay ("Smooth" instead of "Low delay").
+    pub smooth: AtomicBool,
+    /// Sent microphone: noise suppression (see [`crate::voice`]).
+    pub denoise: AtomicBool,
+    /// Sent microphone: automatic level.
+    pub auto_level: AtomicBool,
+    /// Received sound and microphone: volume in percent, per stream kind.
+    volume: [AtomicU32; 3],
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self {
+            smooth: AtomicBool::new(false),
+            denoise: AtomicBool::new(false),
+            auto_level: AtomicBool::new(false),
+            volume: std::array::from_fn(|_| AtomicU32::new(100)),
+        }
+    }
+}
+
+impl Tuning {
+    /// Volume of a received stream, 0 to 200 percent.
+    pub fn set_volume(&self, kind: StreamKind, percent: u32) {
+        self.volume[Mutes::slot(kind)].store(percent.min(200), Ordering::Relaxed);
+    }
+    /// Volume of a received stream as a factor (1.0 = unchanged).
+    pub fn volume(&self, kind: StreamKind) -> f32 {
+        self.volume[Mutes::slot(kind)].load(Ordering::Relaxed) as f32 / 100.0
+    }
 }
 
 /// Mute switches, one per stream kind. A muted sent stream carries silence / a black picture (so the
@@ -205,6 +253,26 @@ impl Mutes {
     }
 }
 
+/// The device each stream kind uses. A slot is made the first time a stream starts (from its
+/// configured device) or when a device is chosen before that, and then kept for the whole session.
+#[derive(Debug, Default)]
+pub struct Devices(Mutex<[Option<Arc<DeviceSlot>>; 3]>);
+
+impl Devices {
+    fn slot(&self, kind: StreamKind, initial: Option<String>) -> Arc<DeviceSlot> {
+        self.0.lock().unwrap()[Mutes::slot(kind)]
+            .get_or_insert_with(|| DeviceSlot::new(initial))
+            .clone()
+    }
+    fn set(&self, kind: StreamKind, id: Option<String>) {
+        let mut slots = self.0.lock().unwrap();
+        match &slots[Mutes::slot(kind)] {
+            Some(s) => s.set(id),
+            None => slots[Mutes::slot(kind)] = Some(DeviceSlot::new(id)),
+        }
+    }
+}
+
 impl SessionConfig {
     pub fn new(streams: Vec<StreamConfig>) -> Self {
         Self {
@@ -217,6 +285,8 @@ impl SessionConfig {
             reconnect: true,
             crash: Arc::new(AtomicBool::new(false)),
             mutes: Arc::new(Mutes::default()),
+            devices: Arc::new(Devices::default()),
+            tuning: Arc::new(Tuning::default()),
         }
     }
 
@@ -258,6 +328,33 @@ pub struct StatsSnapshot {
     pub fps: f32,
     pub width: u32,
     pub height: u32,
+    /// Estimated delay from capture on one side to the speaker or screen on the other, in ms. A playing
+    /// side works it out; a sending side shows what the playing side reported (if it can).
+    pub delay_ms: Option<f32>,
+    /// What `delay_ms` is made of, as far as it is known here.
+    pub delay: DelayParts,
+    /// Sent camera: which H.264 encoder runs ("graphics card" or "software").
+    pub encoder: Option<String>,
+}
+
+/// What the peer last reported for one stream: its capture time (a stream it sends) and its whole delay
+/// (a stream it plays), in ms. Indexed by [`Mutes::slot`].
+type PeerDelay = (Option<f32>, Option<f32>);
+
+/// The parts of a stream's delay, each measured where it happens.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct DelayParts {
+    /// Capturing and encoding on the sending side (from its capture timestamps / encode time).
+    pub sender_ms: Option<f32>,
+    /// One way through the network: half the round trip of the ICE keep-alives.
+    pub network_ms: Option<f32>,
+    /// Audio: the playout buffer. Video: arrival to display (queue, decoding and pacing).
+    pub buffer_ms: Option<f32>,
+    /// Audio: queued in the output device plus the latency Windows reports for it.
+    pub output_ms: Option<f32>,
+    /// Some part could not be measured (e.g. a phone or an older Crosswire does not report its side),
+    /// so the real delay is somewhat higher than `delay_ms`.
+    pub partial: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -318,6 +415,7 @@ pub struct SessionHandle {
     task: JoinHandle<()>,
     crash: Arc<AtomicBool>,
     mutes: Arc<Mutes>,
+    devices: Arc<Devices>,
 }
 
 impl SessionHandle {
@@ -333,6 +431,11 @@ impl SessionHandle {
     pub fn set_muted(&self, kind: StreamKind, muted: bool) {
         self.mutes.set(kind, muted);
     }
+    /// Use another device for one stream while streaming (`None`: the Windows default / first camera).
+    /// The connection is untouched; if the device will not open, the stream keeps the one it had.
+    pub fn set_device(&self, kind: StreamKind, device_id: Option<String>) {
+        self.devices.set(kind, device_id);
+    }
     pub fn is_finished(&self) -> bool {
         self.task.is_finished()
     }
@@ -346,8 +449,52 @@ impl SessionHandle {
 // Entry points
 // ---------------------------------------------------------------------------------------------
 
+/// A running microphone test (see [`start_mic_test`]); dropping it stops the microphone.
+pub struct MicTest {
+    _capture: audio::AudioThread,
+}
+
+/// Record a microphone with the current clean-up settings and report its peak level (0..1) about twenty
+/// times a second, without connecting to anything: lets the user check the microphone, and hear nothing
+/// back, before a session. `on_problem` gets warnings and a failure to open the device.
+pub fn start_mic_test(
+    device_id: Option<String>,
+    tuning: Arc<Tuning>,
+    on_level: impl Fn(f32) + Send + 'static,
+    on_problem: impl Fn(String) + Send + Sync + 'static,
+) -> MicTest {
+    let mut voice = Voice::new();
+    let mut cleaned = vec![0f32; FRAME_VALUES];
+    let mut peak = 0f32;
+    let mut frames = 0u32;
+    let on_problem = Arc::new(on_problem);
+    let warn = on_problem.clone();
+    let capture = audio::spawn_capture(
+        CaptureSource::Microphone,
+        DeviceSlot::new(device_id),
+        Arc::new(Gauge::default()),
+        move |pcm: &[f32]| {
+            let (denoise, auto_level) = (
+                tuning.denoise.load(Ordering::Relaxed),
+                tuning.auto_level.load(Ordering::Relaxed),
+            );
+            cleaned.copy_from_slice(pcm);
+            voice.process(&mut cleaned, denoise, auto_level);
+            peak = cleaned.iter().fold(peak, |m, v| m.max(v.abs()));
+            frames += 1;
+            if frames.is_multiple_of(5) {
+                on_level(peak);
+                peak = 0.0;
+            }
+        },
+        move |m| warn(m),
+        move |e| on_problem(format!("Could not open the microphone: {e:#}")),
+    );
+    MicTest { _capture: capture }
+}
+
 pub fn start_listen(cfg: SessionConfig, events: Events) -> SessionHandle {
-    let (crash, mutes) = (cfg.crash.clone(), cfg.mutes.clone());
+    let (crash, mutes, devices) = (cfg.crash.clone(), cfg.mutes.clone(), cfg.devices.clone());
     let (stop_tx, _) = watch::channel(false);
     let stop = Arc::new(stop_tx);
     let s2 = stop.clone();
@@ -359,6 +506,7 @@ pub fn start_listen(cfg: SessionConfig, events: Events) -> SessionHandle {
         task,
         crash,
         mutes,
+        devices,
     }
 }
 
@@ -367,7 +515,7 @@ pub fn start_phone(mut cfg: SessionConfig, events: Events) -> SessionHandle {
     if cfg.port == DEFAULT_PORT {
         cfg.port = phone::PHONE_PORT;
     }
-    let (crash, mutes) = (cfg.crash.clone(), cfg.mutes.clone());
+    let (crash, mutes, devices) = (cfg.crash.clone(), cfg.mutes.clone(), cfg.devices.clone());
     let (stop_tx, _) = watch::channel(false);
     let stop = Arc::new(stop_tx);
     let s2 = stop.clone();
@@ -379,12 +527,13 @@ pub fn start_phone(mut cfg: SessionConfig, events: Events) -> SessionHandle {
         task,
         crash,
         mutes,
+        devices,
     }
 }
 
 /// `addr` is `host:port`.
 pub fn start_connect(cfg: SessionConfig, addr: String, pin: String, events: Events) -> SessionHandle {
-    let (crash, mutes) = (cfg.crash.clone(), cfg.mutes.clone());
+    let (crash, mutes, devices) = (cfg.crash.clone(), cfg.mutes.clone(), cfg.devices.clone());
     let (stop_tx, _) = watch::channel(false);
     let stop = Arc::new(stop_tx);
     let s2 = stop.clone();
@@ -396,6 +545,7 @@ pub fn start_connect(cfg: SessionConfig, addr: String, pin: String, events: Even
         task,
         crash,
         mutes,
+        devices,
     }
 }
 
@@ -476,8 +626,8 @@ async fn check_audio_ready(cfg: &SessionConfig) -> Result<()> {
         if devices.is_empty() {
             match flow {
                 Flow::Output => bail!(
-                    "This PC has no audio output device. Install a virtual audio device such as VB-Cable \
-                     (vb-audio.com/Cable), set it as the default output in Windows sound settings, then try again."
+                    "This PC has no audio output device. Install VB-CABLE (Crosswire can do it: Settings > This PC) \
+                     or another virtual audio device, make it the default output in Windows, then try again."
                 ),
                 Flow::Input => {
                     bail!("This PC has no microphone / audio input device, but the microphone stream needs one.")
@@ -549,6 +699,8 @@ struct Paired {
     peer: RtcPeer,
     peer_name: String,
     active: Vec<StreamIntent>,
+    /// The extras the peer listed in its hello (see `wire::our_features`).
+    features: Vec<String>,
 }
 
 async fn listen_inner(
@@ -649,6 +801,7 @@ async fn listen_inner(
             peer,
             peer_name,
             active,
+            features,
         } = paired;
         emit(
             events,
@@ -675,7 +828,16 @@ async fn listen_inner(
                 }
             })
         };
-        let media = run_media(&cfg, peer, ctrl, peer_name, active, events, media_stop.clone());
+        let media = run_media(
+            &cfg,
+            peer,
+            ctrl,
+            peer_name,
+            active,
+            features,
+            events,
+            media_stop.clone(),
+        );
         tokio::pin!(media);
         let mut handshakes: Handshakes = tokio::task::JoinSet::new();
         let end = loop {
@@ -839,6 +1001,7 @@ async fn listener_handshake(
         version,
         name,
         streams: peer_streams,
+        features,
     } = hello
     else {
         return Err(PairFailure::Rejected("expected hello".into()));
@@ -859,6 +1022,7 @@ async fn listener_handshake(
         version: PROTOCOL_VERSION,
         name: cfg.name.clone(),
         streams: local,
+        features: our_features(),
     })
     .await
     .map_err(PairFailure::Other)?;
@@ -883,6 +1047,7 @@ async fn listener_handshake(
         peer,
         peer_name: name,
         active,
+        features,
     })
 }
 
@@ -971,13 +1136,15 @@ async fn connect_once(
         version: PROTOCOL_VERSION,
         name: cfg.name.clone(),
         streams: local.clone(),
+        features: our_features(),
     })
     .await?;
-    let (peer_name, active) = match timeout(Duration::from_secs(10), ctrl.recv()).await {
+    let (peer_name, active, features) = match timeout(Duration::from_secs(10), ctrl.recv()).await {
         Ok(Ok(Message::Hello {
             version,
             name,
             streams: peer_streams,
+            features,
         })) => {
             if version != PROTOCOL_VERSION {
                 bail!("Peer speaks protocol version {version}, we speak {PROTOCOL_VERSION}; update both apps");
@@ -986,7 +1153,7 @@ async fn connect_once(
             if active.is_empty() {
                 bail!("{}", mismatch_message(&local, &peer_streams));
             }
-            (name, active)
+            (name, active, features)
         }
         Ok(Ok(Message::Error { message })) => bail!("Peer refused: {message}"),
         Ok(Ok(other)) => bail!("Unexpected reply from peer: {other:?}"),
@@ -1028,7 +1195,17 @@ async fn connect_once(
         Err(_) => bail!("Timed out waiting for the peer's answer"),
     }
     Ok(Once::Media(
-        run_media(cfg, peer, Ctrl::Tcp(ctrl), peer_name, active, events, stop.clone()).await,
+        run_media(
+            cfg,
+            peer,
+            Ctrl::Tcp(ctrl),
+            peer_name,
+            active,
+            features,
+            events,
+            stop.clone(),
+        )
+        .await,
     ))
 }
 
@@ -1063,19 +1240,67 @@ impl Rx {
     }
 }
 
+/// Video bitrate from the loss the receiver reports: down quickly while packets are lost (a full Wi-Fi
+/// link), back up slowly once they are not, never above the quality chosen.
+struct RateControl {
+    max: u32,
+    now: u32,
+    last_change: Option<Instant>,
+}
+
+impl RateControl {
+    /// Loss above this means the link is full.
+    const LOSSY: f32 = 0.04;
+    /// Loss below this (for a while) means there is room again.
+    const CLEAN: f32 = 0.01;
+
+    fn new(max: u32) -> Self {
+        Self {
+            max,
+            now: max,
+            last_change: None,
+        }
+    }
+
+    /// Take one loss reading; returns the bitrate to use.
+    fn on_loss(&mut self, fraction: f32, at: Instant) -> u32 {
+        let since = self.last_change.map(|t| at.saturating_duration_since(t));
+        if fraction > Self::LOSSY && since.is_none_or(|d| d >= Duration::from_millis(900)) {
+            self.now = ((self.now as f32 * 0.75) as u32).max(MIN_VIDEO_BPS.min(self.max));
+            self.last_change = Some(at);
+        } else if fraction < Self::CLEAN && self.now < self.max && since.is_none_or(|d| d >= Duration::from_secs(4)) {
+            self.now = ((self.now as f32 * 1.1) as u32).min(self.max);
+            self.last_change = Some(at);
+        }
+        self.now
+    }
+}
+
 /// Smooths video presentation: frames are shown at `arrival-of-first + delay + (rtp time delta)`.
 /// Late frames push the schedule back (growing the delay up to `MAX_DELAY`), and a schedule that has
 /// drifted too far ahead is reset.
 struct VideoPacer {
     base: Option<(u64, Instant)>,
+    /// Delay the schedule aims for ([`Self::TARGET_DELAY`], or [`Self::SMOOTH_DELAY`] in smooth mode).
+    target: Duration,
 }
 
 impl VideoPacer {
     const TARGET_DELAY: Duration = Duration::from_millis(50);
+    /// Smooth mode: enough to hide the pauses of a busy Wi-Fi network.
+    const SMOOTH_DELAY: Duration = Duration::from_millis(120);
     const MAX_DELAY: Duration = Duration::from_millis(250);
 
     fn new() -> Self {
-        Self { base: None }
+        Self {
+            base: None,
+            target: Self::TARGET_DELAY,
+        }
+    }
+
+    /// Low delay or smooth (see [`Tuning::smooth`]); the schedule drifts to the new target by itself.
+    fn set_smooth(&mut self, smooth: bool) {
+        self.target = if smooth { Self::SMOOTH_DELAY } else { Self::TARGET_DELAY };
     }
 
     /// Forget the schedule (the next frame is scheduled afresh).
@@ -1086,7 +1311,8 @@ impl VideoPacer {
     /// How long to wait before showing the frame with RTP time `media_time` (90 kHz); None = now.
     fn wait_for(&mut self, media_time: u64) -> Option<Duration> {
         let now = Instant::now();
-        let (t0, base) = *self.base.get_or_insert((media_time, now + Self::TARGET_DELAY));
+        let target = self.target;
+        let (t0, base) = *self.base.get_or_insert((media_time, now + target));
         let offset = Duration::from_micros(media_time.saturating_sub(t0) * 100 / 9);
         let due = base + offset;
         if due <= now {
@@ -1098,14 +1324,14 @@ impl VideoPacer {
             None
         } else if due - now > Self::MAX_DELAY {
             // Far ahead (sender clock jump / long stall): restart the schedule here.
-            self.base = Some((media_time, now + Self::TARGET_DELAY));
-            Some(Self::TARGET_DELAY)
+            self.base = Some((media_time, now + target));
+            Some(target)
         } else {
             let wait = due - now;
             // Running ahead of the target: let the schedule drift back so a burst of lateness long ago
             // does not leave the picture permanently delayed.
-            if wait > Self::TARGET_DELAY {
-                let pull = (wait - Self::TARGET_DELAY).min(Duration::from_millis(2));
+            if wait > target {
+                let pull = (wait - target).min(Duration::from_millis(2));
                 self.base = Some((t0, base - pull));
             }
             Some(wait)
@@ -1144,6 +1370,7 @@ impl RxVideo {
         c: Arc<Counters>,
         stream: usize,
         pli: Option<mpsc::UnboundedSender<usize>>,
+        tuning: Arc<Tuning>,
     ) -> Self {
         let (tx, rx) = std::sync::mpsc::sync_channel::<(RxPacket, Instant)>(Self::QUEUE);
         let pending = Arc::new(AtomicUsize::new(0));
@@ -1161,6 +1388,7 @@ impl RxVideo {
                 let mut pacer = VideoPacer::new();
                 let mut last_shown = Instant::now();
                 while let Ok((p, arrived)) = rx.recv() {
+                    pacer.set_smooth(tuning.smooth.load(Ordering::Relaxed));
                     let behind = pending_thread.fetch_sub(1, Ordering::Relaxed) > Self::BEHIND + 1;
                     match dec.decode(&p.data) {
                         Ok(Some(f)) => {
@@ -1235,6 +1463,7 @@ impl RxVideo {
 
 struct RxPipeline {
     mutes: Arc<Mutes>,
+    tuning: Arc<Tuning>,
     kind: StreamKind,
     dec: AudioDecoder,
     playout: Arc<Mutex<Playout>>,
@@ -1268,8 +1497,13 @@ impl RxPipeline {
         match self.dec.decode(Some(&p.data), &mut self.scratch) {
             Ok(n) if n > 0 => {
                 self.last_n = n as u64;
+                let volume = self.tuning.volume(self.kind);
                 if self.mutes.get(self.kind) {
                     self.scratch[..n * 2].fill(0.0);
+                } else if (volume - 1.0).abs() > 0.005 {
+                    for v in &mut self.scratch[..n * 2] {
+                        *v = (*v * volume).clamp(-1.0, 1.0);
+                    }
                 }
                 self.playout.lock().unwrap().push(&self.scratch[..n * 2]);
             }
@@ -1288,6 +1522,13 @@ struct Running {
     counters: Arc<Counters>,
     meter: Arc<Meter>,
     playout: Arc<Mutex<Playout>>,
+    /// Sent streams: capture delay (audio, from WASAPI timestamps) or encode time (video).
+    source_ms: Arc<Gauge>,
+    /// Sent audio: the encoder's look-ahead, a fixed part of the delay.
+    fixed_ms: f32,
+    /// Received audio: delay of the output device.
+    output_ms: Arc<Gauge>,
+    encoder: Option<String>,
 }
 
 /// How a media phase ended, so the caller can decide whether to reconnect.
@@ -1307,12 +1548,14 @@ impl MediaEnd {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_media(
     cfg: &SessionConfig,
     peer: RtcPeer,
     ctrl: Ctrl,
     peer_name: String,
     active: Vec<StreamIntent>,
+    features: Vec<String>,
     events: &Events,
     outer_stop: Arc<watch::Sender<bool>>,
 ) -> MediaEnd {
@@ -1342,6 +1585,7 @@ async fn run_media(
         ctrl,
         peer_name,
         active,
+        features,
         events,
         stop,
         fatal.clone(),
@@ -1364,6 +1608,7 @@ async fn run_media_inner(
     mut ctrl: Ctrl,
     peer_name: String,
     active: Vec<StreamIntent>,
+    peer_features: Vec<String>,
     events: &Events,
     stop: Arc<watch::Sender<bool>>,
     fatal: Arc<AtomicBool>,
@@ -1372,6 +1617,17 @@ async fn run_media_inner(
     let (frames_tx, mut frames_rx) = mpsc::channel::<(usize, Vec<u8>)>(128);
     let (pev_tx, mut pev_rx) = mpsc::unbounded_channel::<PeerEvent>();
     let pli_tx = peer.keyframe_requester();
+    let tuning = cfg.tuning.clone();
+    // Delay readings go to the peer only if it understands them (an older app would end the session).
+    let peer_reads_latency = peer_features.iter().any(|f| f == FEATURE_LATENCY);
+    // Round trip to the peer (ICE keep-alives) in microseconds; 0 until measured.
+    let rtt_us = Arc::new(AtomicU32::new(0));
+    // Per stream kind, what the peer reported: (its capture delay, its whole-path estimate).
+    let peer_delay: Arc<Mutex<[PeerDelay; 3]>> = Arc::new(Mutex::new([(None, None); 3]));
+    // What the network can carry for video, from the loss the peer reports (bits/s, 0 = no reading yet).
+    let video_bps = Arc::new(AtomicU32::new(0));
+    // Messages for the peer from the stats task (sent by the control task, which owns the channel).
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
 
     // Builds a fresh one-shot error handler for each audio thread.
     let make_fail = {
@@ -1414,18 +1670,60 @@ async fn run_media_inner(
         let counters = Arc::new(Counters::default());
         let meter = Arc::new(Meter::default());
         let playout = Arc::new(Mutex::new(Playout::new(cfg.playout)));
+        let source_ms = Arc::new(Gauge::default());
+        let output_ms = Arc::new(Gauge::default());
+        let mut fixed_ms = 0.0;
+        let mut encoder_name = None;
 
         match (intent.role, intent.kind) {
             (Role::Send, StreamKind::Camera) => {
                 let v = sc.video;
                 let mut enc = VideoEncoder::new(v.width, v.height, v.fps, v.bitrate_bps)?;
+                encoder_name = Some(enc.kind().to_string());
+                let mut enc_size = (v.width, v.height);
                 let (c, tx, key) = (counters.clone(), frames_tx.clone(), key_flags[idx].clone());
                 let mutes = cfg.mutes.clone();
+                let (encode_ms, allowed_bps) = (source_ms.clone(), video_bps.clone());
+                let mut bitrate = v.bitrate_bps;
                 let mut black: Vec<u8> = Vec::new();
-                let on_frame = move |nv12: &[u8]| {
+                let c_size = counters.clone();
+                let on_frame = move |nv12: &[u8], width: u32, height: u32| {
+                    if (width, height) != enc_size {
+                        // The camera gives another size than planned (it cannot film 1080p, or another camera
+                        // was chosen): start an encoder for that size, at a bitrate scaled to the picture.
+                        let scaled = (v.bitrate_bps as u64 * (width * height) as u64
+                            / (v.width * v.height).max(1) as u64) as u32;
+                        match VideoEncoder::new(width, height, v.fps, scaled.max(MIN_VIDEO_BPS)) {
+                            Ok(e) => {
+                                enc = e;
+                                enc_size = (width, height);
+                                c_size.width.store(width, Ordering::Relaxed);
+                                c_size.height.store(height, Ordering::Relaxed);
+                            }
+                            Err(e) => {
+                                debug!("video encoder for {width}x{height}: {e:#}");
+                                return;
+                            }
+                        }
+                    }
                     if key.swap(false, Ordering::Relaxed) {
                         enc.request_keyframe();
                     }
+                    // Follow what the network can carry: never above the chosen quality, never so low
+                    // that the picture falls apart (frames are dropped instead below that).
+                    let allowed = allowed_bps.load(Ordering::Relaxed);
+                    if allowed > 0 {
+                        let want = (allowed as f32 * 0.85) as u32;
+                        let top = (v.bitrate_bps as u64 * (enc_size.0 * enc_size.1) as u64
+                            / (v.width * v.height).max(1) as u64) as u32;
+                        let want = want.clamp(MIN_VIDEO_BPS.min(top), top);
+                        // Small changes are not worth disturbing the encoder's rate control for.
+                        if want.abs_diff(bitrate) > bitrate / 10 {
+                            bitrate = want;
+                            enc.set_bitrate(bitrate);
+                        }
+                    }
+                    let started = Instant::now();
                     let frame = if mutes.get(StreamKind::Camera) {
                         // Camera off: a black picture (BT.709 limited range) keeps the stream alive.
                         if black.len() != nv12.len() {
@@ -1438,24 +1736,32 @@ async fn run_media_inner(
                         nv12
                     };
                     match enc.encode(frame) {
-                        Ok(Some(ef)) => {
-                            let len = ef.data.len() as u64;
-                            if tx.try_send((idx, ef.data.to_vec())).is_ok() {
-                                c.packets.fetch_add(1, Ordering::Relaxed);
-                                c.bytes.fetch_add(len, Ordering::Relaxed);
-                            } else {
-                                key.store(true, Ordering::Relaxed); // we dropped a frame: resync the decoder
+                        Ok(frames) => {
+                            for ef in frames {
+                                let len = ef.data.len() as u64;
+                                if tx.try_send((idx, ef.data)).is_ok() {
+                                    c.packets.fetch_add(1, Ordering::Relaxed);
+                                    c.bytes.fetch_add(len, Ordering::Relaxed);
+                                } else {
+                                    key.store(true, Ordering::Relaxed); // we dropped a frame: resync the decoder
+                                }
                             }
                         }
-                        Ok(None) => {}
                         Err(e) => debug!("video encode error: {e}"),
                     }
+                    encode_ms.record(started.elapsed().as_secs_f32() * 1000.0);
                 };
                 counters.width.store(v.width, Ordering::Relaxed);
                 counters.height.store(v.height, Ordering::Relaxed);
                 match &sc.source {
                     SourceKind::TestPattern => {
-                        guards.push(Box::new(video::spawn_test_pattern(v.width, v.height, v.fps, on_frame)));
+                        let mut on_frame = on_frame;
+                        guards.push(Box::new(video::spawn_test_pattern(
+                            v.width,
+                            v.height,
+                            v.fps,
+                            move |nv12: &[u8]| on_frame(nv12, v.width, v.height),
+                        )));
                     }
                     _ => {
                         let mut on_frame = on_frame;
@@ -1463,21 +1769,19 @@ async fn run_media_inner(
                         let (w, h) = (v.width, v.height);
                         let (ev_cam, stop_cam, fatal_cam) = (events.clone(), stop.clone(), fatal.clone());
                         guards.push(Box::new(camera::spawn_camera(
-                            sc.device_id.clone(),
+                            cfg.devices.slot(StreamKind::Camera, sc.device_id.clone()),
                             w,
                             h,
                             v.fps,
                             move |f| {
-                                if (f.width, f.height) != (w, h) {
-                                    return;
-                                }
                                 // Everything downstream assumes BT.709 limited range.
                                 if video::convert_to_canonical(f.nv12, f.width, f.height, f.color, &mut converted) {
-                                    on_frame(&converted);
+                                    on_frame(&converted, f.width, f.height);
                                 } else {
-                                    on_frame(f.nv12);
+                                    on_frame(f.nv12, f.width, f.height);
                                 }
                             },
+                            make_warn(),
                             move |e| {
                                 emit(
                                     &ev_cam,
@@ -1514,7 +1818,7 @@ async fn run_media_inner(
                 let ev_vcam = events.clone();
                 let virtual_sink = move || -> Result<VideoSink> {
                     Ok(VideoSink::Virtual {
-                        _camera: crate::vcam::VirtualCamera::start("Crosswire Camera")?,
+                        _camera: crate::vcam::VirtualCamera::start(crate::vcam::CAMERA_NAME)?,
                         feeder: crate::vcam::Feeder::new(move |message| {
                             emit(&ev_vcam, SessionEvent::Warning { message })
                         }),
@@ -1548,17 +1852,31 @@ async fn run_media_inner(
                     counters.clone(),
                     idx,
                     Some(pli_tx.clone()),
+                    tuning.clone(),
                 ))));
             }
             (Role::Send, _) => {
                 let mut enc = AudioEncoder::new(sc.profile())?;
+                fixed_ms = enc.lookahead_ms();
                 let (c, m, tx) = (counters.clone(), meter.clone(), frames_tx.clone());
-                let (mutes, kind) = (cfg.mutes.clone(), intent.kind);
+                let (mutes, kind, tuning) = (cfg.mutes.clone(), intent.kind, tuning.clone());
                 let mut silence: Vec<f32> = Vec::new();
+                // A sent microphone can be cleaned up (noise suppression, automatic level) on the way out.
+                let mut voice = (kind == StreamKind::Microphone).then(Voice::new);
+                let mut cleaned: Vec<f32> = Vec::new();
                 let on_frame = move |pcm: &[f32]| {
+                    let (denoise, auto_level) = (
+                        tuning.denoise.load(Ordering::Relaxed),
+                        tuning.auto_level.load(Ordering::Relaxed),
+                    );
                     let pcm = if mutes.get(kind) {
                         silence.resize(pcm.len(), 0.0);
                         &silence[..]
+                    } else if let Some(v) = voice.as_mut().filter(|_| denoise || auto_level) {
+                        cleaned.clear();
+                        cleaned.extend_from_slice(pcm);
+                        v.process(&mut cleaned, denoise, auto_level);
+                        &cleaned[..]
                     } else {
                         pcm
                     };
@@ -1577,7 +1895,8 @@ async fn run_media_inner(
                     }
                     _ => Box::new(audio::spawn_capture(
                         sc.capture_source(),
-                        sc.device_id.clone(),
+                        cfg.devices.slot(intent.kind, sc.device_id.clone()),
+                        source_ms.clone(),
                         on_frame,
                         make_warn(),
                         make_fail(),
@@ -1591,15 +1910,17 @@ async fn run_media_inner(
                         Box::new(audio::spawn_wav_sink(path.clone(), playout.clone(), meter.clone())?)
                     }
                     _ => Box::new(audio::spawn_renderer(
-                        sc.device_id.clone(),
+                        cfg.devices.slot(intent.kind, sc.device_id.clone()),
                         playout.clone(),
                         meter.clone(),
+                        output_ms.clone(),
                         make_warn(),
                         make_fail(),
                     )),
                 });
                 rx_pipes.push(Some(Rx::Audio(RxPipeline {
                     mutes: cfg.mutes.clone(),
+                    tuning: tuning.clone(),
                     kind: intent.kind,
                     dec: AudioDecoder::new()?,
                     playout: playout.clone(),
@@ -1615,6 +1936,10 @@ async fn run_media_inner(
             counters,
             meter,
             playout,
+            source_ms,
+            fixed_ms,
+            output_ms,
+            encoder: encoder_name,
         });
     }
     let counters_all: Vec<Arc<Counters>> = running.iter().map(|r| r.counters.clone()).collect();
@@ -1624,14 +1949,28 @@ async fn run_media_inner(
         let stop = stop.clone();
         let crash = cfg.crash.clone();
         let mut stop_rx = stop.subscribe();
+        let peer_delay = peer_delay.clone();
         tokio::spawn(async move {
             loop {
                 tokio::select! {
                     m = ctrl.recv() => match m {
                         Ok(Message::Bye) => { peer_bye.store(true, Ordering::SeqCst); let _ = stop.send(true); break; }
+                        Ok(Message::Latency { kind, capture_ms, total_ms }) => {
+                            let mut d = peer_delay.lock().unwrap();
+                            let slot = &mut d[Mutes::slot(kind)];
+                            // Each reading carries one of the two; keep the other one.
+                            slot.0 = capture_ms.or(slot.0);
+                            slot.1 = total_ms.or(slot.1);
+                        }
                         Err(_) => { let _ = stop.send(true); break; }
                         Ok(_) => {}
                     },
+                    Some(m) = out_rx.recv() => {
+                        if ctrl.send(&m).await.is_err() {
+                            let _ = stop.send(true);
+                            break;
+                        }
+                    }
                     _ = stop_rx.changed() => {
                         if *stop_rx.borrow() {
                             if !crash.load(Ordering::SeqCst) {
@@ -1651,6 +1990,14 @@ async fn run_media_inner(
         let (events, stop) = (events.clone(), stop.clone());
         let peer_name = peer_name.clone();
         let key_flags = key_flags.clone();
+        let (rtt_us, video_bps) = (rtt_us.clone(), video_bps.clone());
+        // The sent webcam (if any) follows the loss the peer reports.
+        let video_stream = active
+            .iter()
+            .position(|i| i.kind == StreamKind::Camera && i.role == Role::Send);
+        let mut rate_control = video_stream
+            .and_then(|_| cfg.stream_for(StreamKind::Camera))
+            .map(|sc| RateControl::new(sc.video.bitrate_bps));
         tokio::spawn(async move {
             while let Some(ev) = pev_rx.recv().await {
                 match ev {
@@ -1686,6 +2033,14 @@ async fn run_media_inner(
                             k.store(true, Ordering::Relaxed);
                         }
                     }
+                    PeerEvent::RoundTrip(rtt) => {
+                        rtt_us.store(rtt.as_micros().clamp(1, u32::MAX as u128) as u32, Ordering::Relaxed);
+                    }
+                    PeerEvent::SendLoss { stream, fraction } => {
+                        if let Some(rate) = rate_control.as_mut().filter(|_| Some(stream) == video_stream) {
+                            video_bps.store(rate.on_loss(fraction, Instant::now()), Ordering::Relaxed);
+                        }
+                    }
                 }
             }
         })
@@ -1694,12 +2049,19 @@ async fn run_media_inner(
     // --- stats ------------------------------------------------------------------------------
     let stats_task = {
         let events = events.clone();
+        let tuning = tuning.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_millis(500));
             let mut last_bytes = vec![0u64; running.len()];
             let mut last_packets = vec![0u64; running.len()];
+            let mut ticks = 0u64;
             loop {
                 tick.tick().await;
+                ticks += 1;
+                let smooth = tuning.smooth.load(Ordering::Relaxed);
+                let rtt = rtt_us.load(Ordering::Relaxed);
+                let network_ms = (rtt > 0).then(|| rtt as f32 / 2000.0);
+                let reported = *peer_delay.lock().unwrap();
                 for (i, r) in running.iter().enumerate() {
                     let bytes = r.counters.bytes.load(Ordering::Relaxed);
                     let kbps = (bytes - last_bytes[i]) as f32 * 8.0 / 0.5 / 1000.0;
@@ -1711,7 +2073,70 @@ async fn run_media_inner(
                         0.0
                     };
                     last_packets[i] = packets;
-                    let ps = r.playout.lock().unwrap().stats();
+                    let ps = {
+                        let mut p = r.playout.lock().unwrap();
+                        p.set_smooth(smooth);
+                        p.stats()
+                    };
+                    let buffer_ms = match (r.role, r.kind) {
+                        // Video: measured arrival-to-display delay (there is no playout buffer).
+                        (Role::Play, StreamKind::Camera) => r.counters.delay_ms.load(Ordering::Relaxed) as f32,
+                        (Role::Play, _) => ps.fill_ms,
+                        _ => 0.0,
+                    };
+                    let (peer_capture, peer_total) = reported[Mutes::slot(r.kind)];
+                    let (delay_ms, delay) = match r.role {
+                        Role::Send => {
+                            let sender_ms = r.source_ms.get().map(|ms| ms + r.fixed_ms);
+                            (
+                                peer_total,
+                                DelayParts {
+                                    sender_ms,
+                                    network_ms,
+                                    ..Default::default()
+                                },
+                            )
+                        }
+                        Role::Play => {
+                            let output_ms = if r.kind == StreamKind::Camera {
+                                None
+                            } else {
+                                r.output_ms.get()
+                            };
+                            let parts = DelayParts {
+                                sender_ms: peer_capture,
+                                network_ms,
+                                buffer_ms: Some(buffer_ms),
+                                output_ms,
+                                partial: peer_capture.is_none()
+                                    || network_ms.is_none()
+                                    || (r.kind != StreamKind::Camera && output_ms.is_none()),
+                            };
+                            let total = parts.sender_ms.unwrap_or(0.0)
+                                + parts.network_ms.unwrap_or(0.0)
+                                + buffer_ms
+                                + parts.output_ms.unwrap_or(0.0);
+                            ((packets > 0).then_some(total), parts)
+                        }
+                    };
+                    // About once a second, tell the peer our side of each stream.
+                    if peer_reads_latency && ticks.is_multiple_of(2) {
+                        let msg = match r.role {
+                            Role::Send => delay.sender_ms.map(|ms| Message::Latency {
+                                kind: r.kind,
+                                capture_ms: Some(ms),
+                                total_ms: None,
+                            }),
+                            Role::Play => delay_ms.map(|ms| Message::Latency {
+                                kind: r.kind,
+                                capture_ms: None,
+                                total_ms: Some(ms),
+                            }),
+                        };
+                        if let Some(m) = msg {
+                            let _ = out_tx.send(m);
+                        }
+                    }
                     emit(
                         &events,
                         SessionEvent::Stats(StatsSnapshot {
@@ -1721,17 +2146,15 @@ async fn run_media_inner(
                             kbps,
                             packets,
                             lost: r.counters.lost.load(Ordering::Relaxed),
-                            buffer_ms: match (r.role, r.kind) {
-                                // Video: measured arrival-to-display delay (there is no playout buffer).
-                                (Role::Play, StreamKind::Camera) => r.counters.delay_ms.load(Ordering::Relaxed) as f32,
-                                (Role::Play, _) => ps.fill_ms,
-                                _ => 0.0,
-                            },
+                            buffer_ms,
                             underruns: ps.underruns,
                             overruns: ps.overruns,
                             fps,
                             width: r.counters.width.load(Ordering::Relaxed),
                             height: r.counters.height.load(Ordering::Relaxed),
+                            delay_ms,
+                            delay,
+                            encoder: r.encoder.clone(),
                         }),
                     );
                 }
@@ -1815,6 +2238,32 @@ mod tests {
         // A big forward jump of the sender clock restarts the schedule instead of waiting seconds.
         let w = p.wait_for(90_000 * 30).unwrap();
         assert!(w <= Duration::from_millis(250), "{w:?}");
+    }
+
+    #[test]
+    fn video_bitrate_backs_off_on_loss_and_recovers() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut r = RateControl::new(5_000_000);
+        assert_eq!(r.on_loss(0.0, at(0)), 5_000_000);
+        // A lossy link: down by a quarter per second, never below the floor.
+        assert_eq!(r.on_loss(0.10, at(1)), 3_750_000);
+        assert_eq!(r.on_loss(0.10, at(2)), 2_812_500);
+        for s in 3..30 {
+            r.on_loss(0.2, at(s));
+        }
+        assert_eq!(r.now, MIN_VIDEO_BPS);
+        // Clean again: back up in small steps, every four seconds, up to the chosen rate and no further.
+        let mut s = 30;
+        let mut last = r.now;
+        while r.now < 5_000_000 && s < 400 {
+            s += 1;
+            let now = r.on_loss(0.0, at(s));
+            assert!(now <= (last as f32 * 1.1) as u32 + 1);
+            last = now;
+        }
+        assert_eq!(r.now, 5_000_000);
+        assert!(s > 60, "recovered too fast ({s} s)");
     }
 
     #[test]

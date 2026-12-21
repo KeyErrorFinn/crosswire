@@ -4,7 +4,7 @@
 //!   `scripts/install-vcam.ps1`).
 //! * [`VirtualCamera`] creates the camera with `MFCreateVirtualCamera` for as long as the object lives.
 //! * [`Feeder`] pushes NV12 frames to the source DLL (running inside the Windows Frame Server) through
-//!   shared memory, scaling them to the camera's fixed 1280x720.
+//!   shared memory at their own size (up to 1920x1080); the DLL scales them to the size the camera app picked.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -22,8 +22,14 @@ use windows::Win32::System::Registry::{
 /// Must match `crosswire_vcam::CLSID_VCAM`.
 pub const CLSID: &str = "{5B7C2E6A-3F1D-4C8B-9A52-6D0E1F4B7A31}";
 pub const SHM_NAME: &str = "Global\\KeyErrorFinn.CrosswireVCam";
-pub const WIDTH: u32 = 1280;
-pub const HEIGHT: u32 = 720;
+/// Largest frame the DLL takes; bigger ones are scaled down to it.
+pub const MAX_WIDTH: u32 = 1920;
+pub const MAX_HEIGHT: u32 = 1080;
+/// The only size the DLL of versions up to 0.4 accepts (its section holds exactly one such frame).
+const OLD_WIDTH: u32 = 1280;
+const OLD_HEIGHT: u32 = 720;
+/// The name apps see for the virtual camera.
+pub const CAMERA_NAME: &str = "Crosswire Camera";
 const MAGIC: u32 = 0x4356_5743;
 
 /// Is the media source registered on this PC?
@@ -148,13 +154,17 @@ impl Drop for Feeder {
 /// The shared-memory section the source DLL creates (layout documented in `crosswire-vcam`).
 struct Mapping {
     base: *mut u8,
+    /// Bytes available for the frame.
+    capacity: usize,
 }
 
 const SHM_HEADER: usize = 32;
 
 impl Mapping {
     fn open() -> std::io::Result<Mapping> {
-        use windows::Win32::System::Memory::{MapViewOfFile, OpenFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE};
+        use windows::Win32::System::Memory::{
+            MapViewOfFile, OpenFileMappingW, VirtualQuery, FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_BASIC_INFORMATION,
+        };
         unsafe {
             let h = OpenFileMappingW(
                 (FILE_MAP_READ | FILE_MAP_WRITE).0,
@@ -162,31 +172,41 @@ impl Mapping {
                 &HSTRING::from(std::env::var("CROSSWIRE_VCAM_SHM").unwrap_or_else(|_| SHM_NAME.to_string())),
             )
             .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))?;
-            let view = MapViewOfFile(
-                h,
-                FILE_MAP_READ | FILE_MAP_WRITE,
-                0,
-                0,
-                SHM_HEADER + (WIDTH * HEIGHT * 3 / 2) as usize,
-            );
+            // The whole section: its size tells a current DLL from an older one.
+            let view = MapViewOfFile(h, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 0);
             if view.Value.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            let mut info = MEMORY_BASIC_INFORMATION::default();
+            if VirtualQuery(
+                Some(view.Value),
+                &mut info,
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            ) == 0
+            {
                 return Err(std::io::Error::last_os_error());
             }
             Ok(Mapping {
                 base: view.Value as *mut u8,
+                capacity: info.RegionSize.saturating_sub(SHM_HEADER),
             })
         }
     }
     fn word(&self, i: usize) -> &std::sync::atomic::AtomicU32 {
         unsafe { &*(self.base.add(i * 4) as *const std::sync::atomic::AtomicU32) }
     }
-    /// Publish one 1280x720 NV12 frame (seqlock: odd sequence number while writing).
-    fn write(&self, nv12: &[u8]) {
+    /// Does the DLL take frames of any size up to 1920x1080? (Older ones only take 1280x720.)
+    fn any_size(&self) -> bool {
+        self.capacity >= (MAX_WIDTH * MAX_HEIGHT * 3 / 2) as usize
+    }
+    /// Publish one NV12 frame (seqlock: odd sequence number while writing).
+    fn write(&self, width: u32, height: u32, nv12: &[u8]) {
+        debug_assert!(nv12.len() <= self.capacity);
         let seq = self.word(1).load(Ordering::Relaxed);
         self.word(1).store(seq.wrapping_add(1) | 1, Ordering::Release);
         self.word(0).store(MAGIC, Ordering::Relaxed);
-        self.word(2).store(WIDTH, Ordering::Relaxed);
-        self.word(3).store(HEIGHT, Ordering::Relaxed);
+        self.word(2).store(width, Ordering::Relaxed);
+        self.word(3).store(height, Ordering::Relaxed);
         unsafe { std::ptr::copy_nonoverlapping(nv12.as_ptr(), self.base.add(SHM_HEADER), nv12.len()) };
         std::sync::atomic::fence(Ordering::Release);
         self.word(1)
@@ -254,13 +274,14 @@ fn feeder_loop(shared: Arc<FeedShared>, on_status: impl Fn(String)) {
             }
         }
         let Some(m) = map.as_ref() else { continue };
-        let payload: &[u8] = if (w, h) == (WIDTH, HEIGHT) {
+        let (tw, th) = target_size(w, h, m.any_size());
+        let payload: &[u8] = if (w, h) == (tw, th) {
             &frame
         } else {
-            scale_nv12_letterbox(&frame, w, h, WIDTH, HEIGHT, &mut scaled);
+            scale_nv12_letterbox(&frame, w, h, tw, th, &mut scaled);
             &scaled
         };
-        m.write(payload);
+        m.write(tw, th, payload);
         // Tell the user whether anything is actually reading the picture.
         let t = m.reader_ticks();
         if t != ticks {
@@ -274,6 +295,18 @@ fn feeder_loop(shared: Arc<FeedShared>, on_status: impl Fn(String)) {
             reading = Some(false);
             on_status("Virtual camera: no app is reading the camera at the moment.".into());
         }
+    }
+}
+
+/// The size to write a `w`x`h` frame at: as it is when the DLL takes any size and it fits (the DLL scales it to what
+/// the camera app asked for), else scaled to fit 1920x1080, or to 1280x720 for an older DLL.
+fn target_size(w: u32, h: u32, any_size: bool) -> (u32, u32) {
+    if !any_size {
+        (OLD_WIDTH, OLD_HEIGHT)
+    } else if w <= MAX_WIDTH && h <= MAX_HEIGHT && w > 0 && h > 0 && w.is_multiple_of(2) && h.is_multiple_of(2) {
+        (w, h)
+    } else {
+        (MAX_WIDTH, MAX_HEIGHT)
     }
 }
 
@@ -328,8 +361,8 @@ mod tests {
             src[sw * sh + i * 2 + 1] = 90;
         }
         let mut out = Vec::new();
-        scale_nv12_letterbox(&src, sw as u32, sh as u32, WIDTH, HEIGHT, &mut out);
-        let (dw, dh) = (WIDTH as usize, HEIGHT as usize);
+        scale_nv12_letterbox(&src, sw as u32, sh as u32, 1280, 720, &mut out);
+        let (dw, dh) = (1280, 720);
         assert_eq!(out.len(), dw * dh * 3 / 2);
         // Picture box is 960x720 centred: x in 160..1120.
         assert_eq!(out[dh / 2 * dw + 10], 16, "left bar should be black");
@@ -345,11 +378,19 @@ mod tests {
         let mut src = vec![100u8; sw * sh * 3 / 2];
         src[sw * sh..].fill(128);
         let mut out = Vec::new();
-        scale_nv12_letterbox(&src, sw as u32, sh as u32, WIDTH, HEIGHT, &mut out);
-        assert!(
-            out[..(WIDTH * HEIGHT) as usize].iter().all(|&v| v == 100),
-            "no bars expected for 16:9"
-        );
+        scale_nv12_letterbox(&src, sw as u32, sh as u32, 1280, 720, &mut out);
+        assert!(out[..1280 * 720].iter().all(|&v| v == 100), "no bars expected for 16:9");
+    }
+
+    #[test]
+    fn frames_keep_their_size_unless_too_big_or_the_dll_is_old() {
+        assert_eq!(target_size(1280, 720, true), (1280, 720));
+        assert_eq!(target_size(1920, 1080, true), (1920, 1080));
+        assert_eq!(target_size(640, 480, true), (640, 480));
+        assert_eq!(target_size(3840, 2160, true), (1920, 1080));
+        assert_eq!(target_size(1920, 1200, true), (1920, 1080));
+        assert_eq!(target_size(1920, 1080, false), (1280, 720));
+        assert_eq!(target_size(1280, 720, false), (1280, 720));
     }
 
     #[test]
@@ -358,31 +399,46 @@ mod tests {
         use windows::Win32::System::Memory::{
             CreateFileMappingW, MapViewOfFile, FILE_MAP_READ, FILE_MAP_WRITE, PAGE_READWRITE,
         };
-        let name = "Local\\CrosswireCoreTest";
-        let size = SHM_HEADER + (WIDTH * HEIGHT * 3 / 2) as usize;
-        unsafe {
-            let h = CreateFileMappingW(
-                INVALID_HANDLE_VALUE,
-                None,
-                PAGE_READWRITE,
-                0,
-                size as u32,
-                &HSTRING::from(name),
-            )
-            .unwrap();
-            let view = MapViewOfFile(h, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, size);
-            std::env::set_var("CROSSWIRE_VCAM_SHM", name);
-            let m = Mapping::open().expect("open");
-            let frame = vec![77u8; (WIDTH * HEIGHT * 3 / 2) as usize];
-            m.write(&frame);
-            let base = view.Value as *const u8;
-            let word =
-                |i: usize| u32::from_le_bytes(std::slice::from_raw_parts(base.add(i * 4), 4).try_into().unwrap());
-            assert_eq!((word(0), word(2), word(3)), (MAGIC, WIDTH, HEIGHT));
-            assert_eq!(word(1) % 2, 0, "sequence must be even once the write is finished");
-            assert_ne!(word(1), 0);
-            assert_eq!(*base.add(SHM_HEADER), 77);
-            assert_eq!(*base.add(size - 1), 77);
+        // A section like the current DLL's (room for 1080p) and one like the 0.4 DLL's (exactly one 720p frame).
+        for (name, size, any) in [
+            (
+                "Local\\CrosswireCoreTest",
+                SHM_HEADER + (MAX_WIDTH * MAX_HEIGHT * 3 / 2) as usize,
+                true,
+            ),
+            (
+                "Local\\CrosswireCoreTestOld",
+                SHM_HEADER + (OLD_WIDTH * OLD_HEIGHT * 3 / 2) as usize,
+                false,
+            ),
+        ] {
+            unsafe {
+                let h = CreateFileMappingW(
+                    INVALID_HANDLE_VALUE,
+                    None,
+                    PAGE_READWRITE,
+                    0,
+                    size as u32,
+                    &HSTRING::from(name),
+                )
+                .unwrap();
+                let view = MapViewOfFile(h, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, size);
+                std::env::set_var("CROSSWIRE_VCAM_SHM", name);
+                let m = Mapping::open().expect("open");
+                assert_eq!(m.any_size(), any, "{name}");
+                let (w, h) = target_size(640, 480, m.any_size());
+                let frame = vec![77u8; (w * h * 3 / 2) as usize];
+                m.write(w, h, &frame);
+                let base = view.Value as *const u8;
+                let word =
+                    |i: usize| u32::from_le_bytes(std::slice::from_raw_parts(base.add(i * 4), 4).try_into().unwrap());
+                let want = if any { (640, 480) } else { (OLD_WIDTH, OLD_HEIGHT) };
+                assert_eq!((word(0), word(2), word(3)), (MAGIC, want.0, want.1));
+                assert_eq!(word(1) % 2, 0, "sequence must be even once the write is finished");
+                assert_ne!(word(1), 0);
+                assert_eq!(*base.add(SHM_HEADER), 77);
+                assert_eq!(*base.add(SHM_HEADER + frame.len() - 1), 77);
+            }
         }
     }
 }

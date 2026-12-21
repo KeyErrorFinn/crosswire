@@ -6,6 +6,46 @@ that changes what people see.
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-21
+
+- **Saved PCs.** "Last connected" becomes a list of saved PCs, each with the set-up and devices used with it. Connect
+  dials it again (at the address it is found at now, if it moved); the pencil renames it, makes it the PC to connect to
+  at start-up, or removes it. Your last PC from earlier versions is carried over.
+- **End-to-end delay.** Each stream shows its whole delay, from the sound or picture on one side to the speaker or
+  screen on the other, and a new Delay tile shows it for the sound. Hover for the parts (capture and encoding, network,
+  buffer, output device). Both sides now report their part to each other; with the phone or an older Crosswire the
+  other side's part is missing, and the number is marked with a "+".
+- **Low delay or Smooth.** A new setting under While streaming: Low delay (as before) or Smooth, which keeps more in
+  reserve (sound at least 60 ms, video about 120 ms) for Wi-Fi and busy networks. It applies at once.
+- **A better microphone.** "Reduce background noise" and "Even out my volume" for a sent microphone, a Test button
+  with a level meter that works without connecting, and a volume slider for received sound (0 to 200 %).
+- **The webcam on the graphics card, and 1080p.** H.264 is encoded by the graphics card when it has an encoder, else by
+  OpenH264 as before. The webcam can be sent at 1080p, 30 fps. When the network loses packets the webcam's bit rate
+  steps down, and it climbs back when the network is clean.
+- **"Crosswire Camera" in 1080p.** The virtual camera now offers 1920×1080 as well as 1280×720, and the camera app
+  (Teams, Zoom, a browser) picks. Frames go to it at their own size and are scaled to what the app asked for.
+- **VB-CABLE comes with the installer.** The installer carries VB-Audio's free VB-CABLE package, unchanged. Where a
+  received microphone has no virtual cable to play into, or the PC has no audio output at all, an Install VB-CABLE
+  button starts VB-Audio's own setup (Settings > This PC has one too). VB-CABLE is donationware from www.vb-cable.com.
+- **Just one app's sound.** Sent sound can come from a single app (a "Just one app" group in the list) instead of a
+  whole output; the whole output stays the default. If the app is closed, silence is sent until it starts again.
+- **Mini window.** While streaming, a small always-on-top bar with mute keys and Stop appears when Crosswire is
+  minimised or in the tray. Its close button hides it until the next session; Settings can show it always or never.
+- **A suggestion in a VM.** In a VM or a Citrix or Remote Desktop session, Borrow devices is marked "Suggested" and is
+  picked on the first start; on a physical PC the first start picks Lend my devices. Any set-up can still be chosen.
+- **No more "First camera".** The webcam picker lists real cameras only, webcams first and capture cards or virtual
+  cameras last, so the camera picked by default is the one you mean. Crosswire's own virtual camera is never offered
+  as a source.
+- **Change devices while streaming.** The microphone, output and webcam pickers stay available during a session; a
+  new choice takes effect at once, without reconnecting, and the other side's timing does not jump. If the new device
+  will not open, the stream stays on the one it had and a warning says so.
+- **Less audio delay where the network allows it.** The playout buffer no longer holds a fixed 30 ms: it measures how
+  unevenly packets arrive and keeps just enough for that (about 15-20 ms with steady packets, more on Wi-Fi or from a
+  device that delivers audio in bursts), and raises itself for a while after a gap.
+- **The window fits its contents.** At start the window sizes itself so nothing needs scrolling, whichever set-up is
+  picked, and stays inside the screen's work area. The set-ups are now a row across the top, and on short screens the
+  pictures shrink, then hide, so the page still fits down to about 620 pixels of height.
+
 ## 0.4.0 - 2026-12-20
 
 A redesign of both apps and a simpler way to connect.

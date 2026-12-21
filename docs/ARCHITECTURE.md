@@ -14,9 +14,11 @@ A short map of how Crosswire fits together. The research behind the choices, and
  │   │                      │                    │ WebView (getUserMedia +  │
  │ crosswire-core           │◄──── LAN only ────►│ RTCPeerConnection)       │
  │  session · wire · phone  │                    └──────────────────────────┘
- │  audio · camera · codec  │
- │  jitter · transport      │          another PC / VM running the same app
- │  discovery · firewall    │◄──── LAN only ────► (or the headless cli example)
+ │  audio · voice · camera  │
+ │  codec · video · hwenc   │          another PC / VM running the same app
+ │  jitter · transport      │◄──── LAN only ────► (or the headless cli example)
+ │  discovery · firewall    │
+ │  system (VM check)       │
  │  vcam ──► shared memory ─┼──► crosswire-vcam.dll (loaded by Frame Server)
  └──────────────────────────┘          └─► "Crosswire Camera" in Teams, Zoom, Chrome, OBS
 ```
@@ -37,10 +39,28 @@ sends and the other plays. Either side can start the connection.
    keyed with the pairing code. The same MAC covers the DTLS fingerprints.
 4. **Media.** WebRTC through `str0m`, host candidates only (no STUN or TURN), one media section per stream, DTLS-SRTP.
    Audio is Opus in 10 ms frames: a 128 kb/s stereo "music" profile for system sound and a 48 kb/s voice profile for
-   the microphone. Video is H.264 (OpenH264 on the PC, the phone's own encoder on Android).
-5. **Playout.** Each received stream has an adaptive jitter buffer (30 ms target) with gentle resampling for clock drift
-   and Opus packet-loss concealment.
-6. **Healing.** If the network drops or a PC sleeps, the listening side keeps its PIN open and the connecting side
+   the microphone. Video is H.264: on the PC the graphics card's Media Foundation encoder when there is one
+   (`hwenc.rs`: an asynchronous hardware MFT set to low latency, CBR and no B-frames), else OpenH264; the phone's own
+   encoder on Android. A sent microphone can go through `voice.rs` first (RNNoise noise reduction and an automatic
+   level with a soft limiter, each switched in the interface). Sent sound can be one app's instead of a whole output
+   (WASAPI process loopback, `AudioClient::new_application_loopback_client`, with the app's process tree).
+   **Rate.** str0m reports the loss the peer sees for each sent stream (RTCP receiver reports); the webcam's bit rate
+   steps down by a quarter when more than 4 % is lost (at most every 0.9 s, not below 600 kb/s) and up by a tenth every
+   4 s while under 1 % is lost, up to the chosen quality. str0m's own bandwidth estimator is not used: its pacer would
+   hold back frames and keyframes, which costs delay.
+5. **Playout.** Each received stream has a jitter buffer whose target follows what it measures: the device's block,
+   one packet and the spread of arrival times over the last few seconds, plus a margin (about 20 ms on a steady
+   network; an underrun raises it for a while). Gentle resampling absorbs clock drift, and Opus conceals lost packets.
+   **Smooth** mode raises the floor to 60 ms (video: a 120 ms display delay) for Wi-Fi and busy networks.
+   Devices sit in a shared slot (`device.rs`) that the capture, render and camera threads watch, so a stream can move
+   to another device without reconnecting.
+6. **Delay readout.** Each side measures its own part of every stream and the two exchange them about once a second
+   in a `latency` message over the control channel: the sender its capture age (from WASAPI's QPC timestamps) plus the
+   encoder's look-ahead or the video encode time, the player its buffer and its output device (queued frames plus the
+   stream latency Windows reports). The network part is half the ICE round trip. A peer only gets `latency` messages
+   if its `hello` lists the `latency` feature, so older Crosswire versions and the phone (which would end a session on
+   an unknown message) never see one; their part is then missing and the readout is marked as partial.
+7. **Healing.** If the network drops or a PC sleeps, the listening side keeps its PIN open and the connecting side
    redials (up to about two minutes). Stop, from either side, ends the session for good. Unplugged devices are retried
    every second (silence is sent meanwhile) and the app follows Windows' default device.
 
@@ -49,17 +69,39 @@ sends and the other plays. Either side can start the connection.
 `crosswire-vcam` is a small COM DLL that Windows' Frame Server loads as a camera source (`MFCreateVirtualCamera`,
 Windows 11). While a webcam stream is received, the app registers "Crosswire Camera" and writes decoded frames into a
 shared-memory section (`Global\KeyErrorFinn.CrosswireVCam`); the DLL reads them and serves them as an ordinary
-1280x720 camera. The installer registers the DLL; the uninstaller removes it. The DLL logs to
+camera. It offers two NV12 media types, 1920x1080 (first) and 1280x720; the camera app picks one on the stream
+descriptor and `Start` brings its choice (as in Microsoft's VirtualCamera sample). The app writes each frame at its own
+size, up to 1920x1080 (bigger ones are scaled down), and the DLL letterbox-scales it to the chosen size once per new
+frame. The DLL of 0.4 and earlier sized the section for one 1280x720 frame and only took that size: the app reads the
+section's size and keeps writing 1280x720 to such a DLL. The installer registers the DLL; the uninstaller removes it. The DLL logs to
 `%ProgramData%\KeyErrorFinn\Crosswire\vcam.log`.
+
+## VB-CABLE
+
+A received microphone needs a virtual cable to play into, and a VM without sound hardware needs an output device.
+Windows has no user-mode way to create either, so Crosswire uses VB-Audio's free VB-CABLE driver instead of its own (an
+own driver would need Microsoft's attestation signing, which needs an EV certificate). `scripts/build-installer.ps1`
+downloads VB-Audio's driver pack, checks it against a pinned SHA-256 and unpacks it unchanged; the installer puts it in
+`vbcable\` next to the app. When the person presses Install VB-CABLE, `crosswire-core/src/cable.rs` starts VB-Audio's
+own `VBCABLE_Setup_x64.exe` from that folder as administrator and waits for it to close; the interface then watches the
+device list for "CABLE Input". VB-Audio allows shipping the package as is when people can see it is theirs and can
+donate, so the interface, README and THIRD_PARTY_NOTICES name VB-Audio and www.vb-cable.com.
 
 ## The interface contract
 
 The PC interface talks to Rust through these only:
 
-- commands `list_devices{flow}`, `device_name`, `start_listen{streams}`, `start_phone{streams}`,
-  `start_connect{streams,addr,pin}`, `stop_session`, `start_discovery`, `set_muted`;
+- commands `list_devices{flow}`, `list_cameras`, `list_audio_apps`, `device_name`, `virtual_machine`,
+  `start_listen{streams}`, `start_phone{streams}`, `start_connect{streams,addr,pin}`, `stop_session`,
+  `start_discovery`, `set_muted`, `set_device`, `set_volume`, `set_latency_mode`, `set_mic_processing`,
+  `start_mic_test` / `stop_mic_test`, `set_mini`, `show_main`, `cable_setup_available` / `install_cable` (VB-CABLE),
+  plus the window, tray, firewall and start-up ones listed at the top of `ui/app.js`;
 - events `session-event` and `discovery-event` (payload shapes in `crates/crosswire-core/src/session.rs` and
-  `discovery.rs`).
+  `discovery.rs`), `mic-level` / `mic-test-problem` during a microphone test, and `tray-stop`.
+
+The **mini window** (`ui/mini.html`) is a second webview that the app shows while a session runs and the main window is
+minimised or hidden (or always, if chosen). It has no state of its own: the main window sends it `mini-state` and it
+sends back `mini-action` (mute, stop, dismiss); its position is kept in `mini-window.json` in the app's config folder.
 
 Because of that, `ui/` can be restyled freely without touching the core.
 

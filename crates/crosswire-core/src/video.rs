@@ -1,4 +1,5 @@
-//! H.264 encode/decode (OpenH264, software) for the webcam stream.
+//! H.264 encode/decode for the webcam stream: the graphics card's encoder when there is one (see `hwenc`),
+//! OpenH264 in software otherwise, and OpenH264 for decoding.
 //!
 //! Frames enter as NV12 (what the camera reader produces) and leave as NV12 again, so both ends
 //! of the pipeline deal with a single raw format. Access units are Annex-B, which is what the
@@ -104,28 +105,139 @@ pub fn nv12_len(width: u32, height: u32) -> usize {
     (width * height * 3 / 2) as usize
 }
 
+/// H.264 encoder for the sent webcam: the graphics card's encoder when there is one (less CPU, steadier
+/// frame times, room for 1080p), otherwise OpenH264 in software. Both make constrained-baseline Annex-B.
 pub struct VideoEncoder {
+    backend: Backend,
+    width: u32,
+    height: u32,
+    fps: u32,
+    bitrate: u32,
+}
+
+enum Backend {
+    Hardware(crate::hwenc::HwEncoder),
+    // Boxed: OpenH264's encoder state is large, the hardware one is a few COM pointers.
+    Software(Box<SoftwareEncoder>),
+}
+
+pub struct EncodedFrame {
+    /// Annex-B access unit.
+    pub data: Vec<u8>,
+    pub keyframe: bool,
+}
+
+impl VideoEncoder {
+    /// `width` and `height` must be even. Uses the graphics card if it can (set the environment variable
+    /// `CROSSWIRE_SOFTWARE_VIDEO=1` to always use the software encoder).
+    pub fn new(width: u32, height: u32, fps: u32, bitrate_bps: u32) -> Result<Self> {
+        if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+            bail!("video size must be even, got {width}x{height}");
+        }
+        let hardware = if std::env::var_os("CROSSWIRE_SOFTWARE_VIDEO").is_some() {
+            None
+        } else {
+            match crate::hwenc::HwEncoder::new(width, height, fps, bitrate_bps) {
+                Ok(e) => {
+                    tracing::info!("video encoder: {}", e.name());
+                    Some(e)
+                }
+                Err(e) => {
+                    tracing::info!("no hardware video encoder ({e:#}); using the software one");
+                    None
+                }
+            }
+        };
+        let backend = match hardware {
+            Some(h) => Backend::Hardware(h),
+            None => Backend::Software(Box::new(SoftwareEncoder::new(width, height, fps, bitrate_bps)?)),
+        };
+        Ok(Self {
+            backend,
+            width,
+            height,
+            fps,
+            bitrate: bitrate_bps,
+        })
+    }
+
+    /// Always the software encoder (tests, and the fallback when the graphics card fails).
+    pub fn software(width: u32, height: u32, fps: u32, bitrate_bps: u32) -> Result<Self> {
+        Ok(Self {
+            backend: Backend::Software(Box::new(SoftwareEncoder::new(width, height, fps, bitrate_bps)?)),
+            width,
+            height,
+            fps,
+            bitrate: bitrate_bps,
+        })
+    }
+
+    /// Where the encoding runs, for the interface: "graphics card" or "software".
+    pub fn kind(&self) -> &'static str {
+        match self.backend {
+            Backend::Hardware(_) => "graphics card",
+            Backend::Software(_) => "software",
+        }
+    }
+
+    /// Ask for a keyframe on the next `encode` (new viewer, packet loss reported).
+    pub fn request_keyframe(&mut self) {
+        match &mut self.backend {
+            Backend::Hardware(h) => h.request_keyframe(),
+            Backend::Software(s) => s.enc.force_intra_frame(),
+        }
+    }
+
+    /// Change the bitrate while running.
+    pub fn set_bitrate(&mut self, bps: u32) {
+        self.bitrate = bps;
+        match &mut self.backend {
+            Backend::Hardware(h) => h.set_bitrate(bps),
+            Backend::Software(s) => s.set_bitrate(bps),
+        }
+    }
+
+    /// Encode one NV12 frame; returns the access units that are ready (normally one, none when the frame
+    /// was skipped to keep the bitrate).
+    pub fn encode(&mut self, nv12: &[u8]) -> Result<Vec<EncodedFrame>> {
+        match &mut self.backend {
+            Backend::Software(s) => Ok(s.encode(nv12)?.into_iter().collect()),
+            Backend::Hardware(h) => match h.encode(nv12) {
+                Ok(frames) => Ok(frames
+                    .into_iter()
+                    .map(|f| EncodedFrame {
+                        data: f.data,
+                        keyframe: f.keyframe,
+                    })
+                    .collect()),
+                Err(e) => {
+                    // A driver reset or a GPU that went away: carry on in software, starting with a keyframe.
+                    tracing::warn!("hardware video encoder failed ({e:#}); switching to the software one");
+                    self.backend = Backend::Software(Box::new(SoftwareEncoder::new(
+                        self.width,
+                        self.height,
+                        self.fps,
+                        self.bitrate,
+                    )?));
+                    self.request_keyframe();
+                    self.encode(nv12)
+                }
+            },
+        }
+    }
+}
+
+struct SoftwareEncoder {
     enc: Encoder,
     width: usize,
     height: usize,
     y: Vec<u8>,
     u: Vec<u8>,
     v: Vec<u8>,
-    out: Vec<u8>,
 }
 
-pub struct EncodedFrame<'a> {
-    /// Annex-B access unit.
-    pub data: &'a [u8],
-    pub keyframe: bool,
-}
-
-impl VideoEncoder {
-    /// `width` and `height` must be even.
-    pub fn new(width: u32, height: u32, fps: u32, bitrate_bps: u32) -> Result<Self> {
-        if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
-            bail!("video size must be even, got {width}x{height}");
-        }
+impl SoftwareEncoder {
+    fn new(width: u32, height: u32, fps: u32, bitrate_bps: u32) -> Result<Self> {
         let cfg = EncoderConfig::new()
             .bitrate(BitRate::from_bps(bitrate_bps))
             .max_frame_rate(FrameRate::from_hz(fps as f32))
@@ -143,16 +255,24 @@ impl VideoEncoder {
             y: vec![0; w * h],
             u: vec![0; w * h / 4],
             v: vec![0; w * h / 4],
-            out: Vec::new(),
         })
     }
 
-    /// Ask for a keyframe on the next `encode` (new viewer, packet loss reported).
-    pub fn request_keyframe(&mut self) {
-        self.enc.force_intra_frame();
+    fn set_bitrate(&mut self, bps: u32) {
+        let mut info = openh264_sys2::SBitrateInfo {
+            iLayer: openh264_sys2::SPATIAL_LAYER_ALL,
+            iBitrate: bps.min(i32::MAX as u32) as i32,
+        };
+        // SAFETY: the encoder is initialised (it encoded or was configured), and ENCODER_OPTION_BITRATE takes
+        // a pointer to an SBitrateInfo that lives for the call. The bitrate is not a setting the wrapper
+        // relies on.
+        unsafe {
+            let api = self.enc.raw_api();
+            api.set_option(openh264_sys2::ENCODER_OPTION_BITRATE, (&raw mut info).cast());
+        }
     }
 
-    pub fn encode(&mut self, nv12: &[u8]) -> Result<Option<EncodedFrame<'_>>> {
+    fn encode(&mut self, nv12: &[u8]) -> Result<Option<EncodedFrame>> {
         let (w, h) = (self.width, self.height);
         if nv12.len() != w * h * 3 / 2 {
             bail!("expected {} bytes of NV12, got {}", w * h * 3 / 2, nv12.len());
@@ -168,12 +288,9 @@ impl VideoEncoder {
         if matches!(bits.frame_type(), FrameType::Skip | FrameType::Invalid) {
             return Ok(None);
         }
-        self.out.clear();
-        bits.write_vec(&mut self.out);
-        Ok(Some(EncodedFrame {
-            data: &self.out,
-            keyframe,
-        }))
+        let mut data = Vec::new();
+        bits.write_vec(&mut data);
+        Ok(Some(EncodedFrame { data, keyframe }))
     }
 }
 
@@ -417,20 +534,22 @@ mod tests {
     #[test]
     fn roundtrip_keeps_picture_and_chroma() {
         let (w, h) = (640usize, 360usize);
-        let mut enc = VideoEncoder::new(w as u32, h as u32, 30, 2_000_000).unwrap();
+        let mut enc = VideoEncoder::software(w as u32, h as u32, 30, 2_000_000).unwrap();
         let mut dec = VideoDecoder::new().unwrap();
         let mut decoded = 0;
         let mut keyframes = 0;
         let mut bytes = 0;
         for t in 0..60 {
             let src = synth(w, h, t);
-            let Some(ef) = enc.encode(&src).unwrap() else { continue };
+            let Some(ef) = enc.encode(&src).unwrap().pop() else {
+                continue;
+            };
             bytes += ef.data.len();
             keyframes += ef.keyframe as u32;
             if t == 0 {
                 assert!(ef.keyframe, "first frame must be a keyframe");
             }
-            if let Some(df) = dec.decode(ef.data).unwrap() {
+            if let Some(df) = dec.decode(&ef.data).unwrap() {
                 decoded += 1;
                 assert_eq!((df.width as usize, df.height as usize), (w, h));
                 if t >= 10 {
@@ -454,13 +573,31 @@ mod tests {
     #[test]
     fn requested_keyframe_is_produced() {
         let (w, h) = (320usize, 240usize);
-        let mut enc = VideoEncoder::new(w as u32, h as u32, 30, 500_000).unwrap();
+        let mut enc = VideoEncoder::software(w as u32, h as u32, 30, 500_000).unwrap();
         for t in 0..5 {
             enc.encode(&synth(w, h, t)).unwrap();
         }
         enc.request_keyframe();
-        let ef = enc.encode(&synth(w, h, 5)).unwrap().unwrap();
+        let ef = enc.encode(&synth(w, h, 5)).unwrap().pop().unwrap();
         assert!(ef.keyframe);
+    }
+
+    /// Lowering the bitrate while running makes the software encoder produce less data.
+    #[test]
+    fn bitrate_can_be_lowered_while_running() {
+        let (w, h) = (640usize, 360usize);
+        let mut enc = VideoEncoder::software(w as u32, h as u32, 30, 3_000_000).unwrap();
+        let size = |enc: &mut VideoEncoder, from: usize| -> usize {
+            (from..from + 60)
+                .flat_map(|t| enc.encode(&synth(w, h, t)).unwrap())
+                .map(|f| f.data.len())
+                .sum()
+        };
+        let high = size(&mut enc, 0);
+        enc.set_bitrate(400_000);
+        size(&mut enc, 60); // let rate control settle
+        let low = size(&mut enc, 120);
+        assert!(low * 2 < high, "{high} bytes before, {low} after");
     }
 
     #[test]

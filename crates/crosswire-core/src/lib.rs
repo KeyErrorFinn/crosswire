@@ -1,12 +1,17 @@
 pub mod audio;
+pub mod cable;
 pub mod camera;
 pub mod codec;
+pub mod device;
 pub mod discovery;
 pub mod firewall;
+pub mod hwenc;
 pub mod jitter;
 pub mod phone;
 pub mod session;
+pub mod system;
 pub mod transport;
 pub mod vcam;
 pub mod video;
+pub mod voice;
 pub mod wire;

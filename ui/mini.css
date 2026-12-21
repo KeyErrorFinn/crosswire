@@ -1,0 +1,88 @@
+/* Crosswire - mini window
+ *
+ * A strip from the same studio hardware as the main window: a dark display with an LED, the peer and the time,
+ * one key per stream (with its level under the icon), Stop, and keys to open the main window or hide the strip.
+ * It stays dark in both themes, like the displays in the main window.
+ */
+
+@font-face { font-family: "Barlow SC"; src: url("fonts/barlow-sc-bold.woff2") format("woff2"); font-weight: 700; font-display: block; }
+
+:root {
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --head: "Barlow SC", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  --fg: #f0eadf;
+  --fg-3: #8d867a;
+  --amber: #f0b34d;
+  --send: #ec7a3f;
+  --play: #6fa3cc;
+  --ok: #82bd7f;
+  --warn: #e0b050;
+  --danger: #e2705f;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; margin: 0; }
+/* Windows 11 rounds the borderless window and draws its edge and shadow, so the page fills it edge to edge. */
+html, body { height: 100%; overflow: hidden; background: #171614; }
+body { font: 13px var(--font); color: var(--fg); user-select: none; -webkit-user-select: none; cursor: default; }
+
+.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+.bar {
+  display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 8px 0 4px;
+  background: #171614; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+
+/* Two columns of dots: something to grab. The whole strip drags, except the keys. */
+.grip {
+  width: 10px; height: 22px; flex: none; opacity: .55;
+  background: radial-gradient(circle, #8d867a 1.1px, transparent 1.4px) 0 0 / 5px 5px;
+}
+
+.status {
+  display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 40px; padding: 0 10px;
+  background: #0c0b0a; border: 1px solid #000; border-radius: 7px; box-shadow: inset 0 2px 6px rgba(0, 0, 0, .6);
+}
+.dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--fg-3); }
+.dot[data-tone="live"] { background: var(--ok); box-shadow: 0 0 6px color-mix(in srgb, var(--ok) 70%, transparent); }
+.dot[data-tone="wait"] { background: var(--warn); animation: blink 1.2s steps(2, jump-none) infinite; }
+.dot[data-tone="err"] { background: var(--danger); }
+@keyframes blink { 50% { opacity: .25; } }
+.text { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
+.text strong { font: 700 14px/1.15 var(--head); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.text small { font: 11.5px var(--mono); color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.streams { display: flex; gap: 4px; }
+.streams:empty { display: none; }
+
+.key {
+  position: relative; display: inline-grid; place-items: center; flex: none; height: 34px; padding: 0;
+  border: 1px solid #3b3732; border-radius: 7px; background: #23211e; color: #c9c1b3;
+  font: 700 13.5px var(--head); letter-spacing: .02em; cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 1px 2px rgba(0, 0, 0, .5);
+}
+.key:hover { color: var(--fg); background: #2b2925; }
+.key:active { transform: translateY(1px); }
+.key:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.key.icon { width: 30px; }
+.key.close { border-color: transparent; background: transparent; box-shadow: none; color: var(--fg-3); width: 24px; }
+.key.close:hover { color: var(--fg); background: #2b2925; }
+.key.stop { padding: 0 11px; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 65%, #3b3732); }
+.key.stop:hover { background: var(--danger); color: #1f0d0a; }
+
+/* A stream key: the icon, and its level as a thin bar along the bottom edge. */
+.key.stream { width: 36px; }
+.key.stream .lvl { position: absolute; left: 5px; right: 5px; bottom: 3px; height: 2px; border-radius: 1px; background: #33302b; overflow: hidden; }
+.key.stream .lvl::after {
+  content: ""; position: absolute; inset: 0; background: var(--c, var(--ok));
+  transform-origin: left; transform: scaleX(var(--level, 0)); transition: transform .15s linear;
+}
+.key.stream[data-role="send"] { --c: var(--send); }
+.key.stream[data-role="play"] { --c: var(--play); }
+.key.stream[aria-pressed="true"] { background: var(--danger); border-color: var(--danger); color: #1f0d0a; }
+.key.stream[aria-pressed="true"] .lvl { opacity: 0; }
+.key.stream:disabled { cursor: default; opacity: .75; }
+.key.stream:disabled:hover { background: #23211e; color: #c9c1b3; }
+
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

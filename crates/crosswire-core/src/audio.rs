@@ -1,6 +1,7 @@
 //! Windows audio I/O (WASAPI) plus test sources/sinks.
 //!
-//! * [`spawn_loopback`]  captures whatever a render device is playing (no driver needed).
+//! * [`spawn_capture`]   records a microphone, whatever a render device is playing (loopback, no driver
+//!   needed), or the sound of one app ([`APP_PREFIX`] device ids, Windows process loopback).
 //! * [`spawn_renderer`]  plays from a [`Playout`] buffer on a render device (e.g. headphones).
 //! * [`spawn_tone`] / [`spawn_wav_sink`] are inaudible/offline stand-ins used by tests and the CLI.
 //!
@@ -19,7 +20,19 @@ use serde::Serialize;
 use wasapi::{initialize_mta, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
 
 use crate::codec::{CHANNELS, FRAME_DURATION_MS, FRAME_SAMPLES, FRAME_VALUES, SAMPLE_RATE};
+use crate::device::DeviceSlot;
 use crate::jitter::Playout;
+
+/// Why a device loop returned without an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    /// Asked to stop.
+    Stopped,
+    /// Following the Windows default, which changed.
+    DefaultChanged,
+    /// Another device was chosen while running.
+    Switched,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DeviceInfo {
@@ -91,6 +104,51 @@ impl Meter {
     }
 }
 
+/// A smoothed reading (a delay in milliseconds) written by an audio or video thread and read by the
+/// stats code. Empty until the first reading.
+pub struct Gauge(AtomicU32);
+
+impl Default for Gauge {
+    fn default() -> Self {
+        Self(AtomicU32::new(f32::NAN.to_bits()))
+    }
+}
+
+impl Gauge {
+    /// Add a reading; the value follows readings over about a second (at 100 readings a second).
+    pub fn record(&self, v: f32) {
+        if !v.is_finite() {
+            return;
+        }
+        let prev = f32::from_bits(self.0.load(Ordering::Relaxed));
+        let next = if prev.is_nan() { v } else { prev + 0.02 * (v - prev) };
+        self.0.store(next.to_bits(), Ordering::Relaxed);
+    }
+    pub fn get(&self) -> Option<f32> {
+        let v = f32::from_bits(self.0.load(Ordering::Relaxed));
+        (!v.is_nan()).then_some(v)
+    }
+    /// Forget the readings (the device changed).
+    pub fn clear(&self) {
+        self.0.store(f32::NAN.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// The performance counter in 100 ns units: the clock WASAPI uses for its capture timestamps.
+fn qpc_hns() -> u64 {
+    use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+    let (mut count, mut freq) = (0i64, 0i64);
+    // SAFETY: both calls only write to the integers passed in.
+    unsafe {
+        let _ = QueryPerformanceCounter(&mut count);
+        let _ = QueryPerformanceFrequency(&mut freq);
+    }
+    if freq <= 0 {
+        return 0;
+    }
+    (count as u128 * 10_000_000 / freq as u128) as u64
+}
+
 /// A background audio thread that is stopped and joined on drop.
 pub struct AudioThread {
     stop: Arc<AtomicBool>,
@@ -148,17 +206,41 @@ pub enum CaptureSource {
     Microphone,
 }
 
-/// Capture audio in 10 ms frames from `device_id` (default device of the right flow if `None`).
+/// Device ids that start with this capture one app instead of a device: `app:spotify.exe` records what
+/// Spotify (and the processes it started) plays, on whichever output it plays. See [`list_audio_apps`].
+pub const APP_PREFIX: &str = "app:";
+
+/// The app a capture should record is not running (or plays no sound yet): not an error, it is waited for.
+#[derive(Debug)]
+struct AppNotRunning(String);
+
+impl std::fmt::Display for AppNotRunning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} is not running", self.0)
+    }
+}
+
+impl std::error::Error for AppNotRunning {}
+
+/// Capture audio in 10 ms frames from the device in `device` (default device of the right flow if `None`,
+/// one app if the id starts with [`APP_PREFIX`]).
+///
+/// Choosing another device in `device` while it runs switches to it; if that one will not open, it
+/// goes back to the last device that worked and says so through `on_warn`.
 ///
 /// `on_frame` runs on the capture thread. If the device delivers no data (WASAPI loopback is
 /// silent when nothing plays) the thread synthesises silent frames so the stream keeps its pace.
+/// `latency` receives how old each frame's first sample is when it is handed over (from WASAPI's
+/// capture timestamps), so the delay readout can include the capturing side.
 ///
 /// The stream looks after itself once it runs: if the device is unplugged it keeps sending silence and
 /// tries again every second (`on_warn` is told once), and with the default device it follows a change of
-/// the Windows default. `on_error` is only for a device that could not be opened at all.
+/// the Windows default. An app that is not running is waited for in the same way. `on_error` is only for
+/// a device that could not be opened at all.
 pub fn spawn_capture<F, W, E>(
     source: CaptureSource,
-    device_id: Option<String>,
+    device: Arc<DeviceSlot>,
+    latency: Arc<Gauge>,
     mut on_frame: F,
     on_warn: W,
     on_error: E,
@@ -172,29 +254,72 @@ where
         let mut ever_ran = false;
         let mut warned = false;
         let silence = vec![0f32; FRAME_VALUES];
+        // The last device that opened, to go back to if a newly chosen one will not.
+        let mut good: Option<Option<String>> = None;
+        // Kept across a switch, so the moment spent opening the new device is filled with silence and
+        // the other side's timing does not jump.
+        let mut pace = Pace::new();
+        let mut waiting_for_app: Option<String> = None;
         loop {
             let was_running = ever_ran;
-            match capture_loop(source, device_id.clone(), &stop, &mut on_frame, &mut ever_ran) {
-                Ok(false) => return,
-                Ok(true) => on_warn("The default audio device changed; following it.".into()),
+            let (device_id, generation) = device.get();
+            let mut opened = false;
+            latency.clear();
+            let result = capture_loop(
+                source,
+                device_id.clone(),
+                &device,
+                generation,
+                &stop,
+                &mut on_frame,
+                &mut opened,
+                &mut pace,
+                &latency,
+            );
+            if opened {
+                ever_ran = true;
+                good = Some(device_id.clone());
+                waiting_for_app = None;
+            }
+            match result {
+                Ok(Restart::Stopped) => return,
+                Ok(Restart::DefaultChanged) => on_warn("The default audio device changed; following it.".into()),
+                Ok(Restart::Switched) => {}
                 Err(e) => {
                     if stop.load(Ordering::SeqCst) {
                         return;
                     }
-                    if !ever_ran {
-                        on_error(e);
-                        return;
+                    if let Some(app) = e.downcast_ref::<AppNotRunning>() {
+                        // Say so once per app; then wait for it like for an unplugged device.
+                        if waiting_for_app.as_deref() != Some(app.0.as_str()) {
+                            on_warn(format!("{app}. Crosswire sends silence until it starts."));
+                            waiting_for_app = Some(app.0.clone());
+                        }
+                    } else {
+                        if !ever_ran {
+                            on_error(e);
+                            return;
+                        }
+                        if let Some(prev) = good.clone().filter(|g| !opened && *g != device_id) {
+                            on_warn(format!(
+                                "Could not open that device ({e:#}); went back to the previous one."
+                            ));
+                            device.revert(generation, prev);
+                            continue;
+                        }
+                        if !warned || !was_running {
+                            on_warn(format!("Audio device lost ({e:#}). Waiting for it to come back..."));
+                            warned = true;
+                        }
                     }
-                    if !warned || !was_running {
-                        on_warn(format!("Audio device lost ({e:#}). Waiting for it to come back..."));
-                        warned = true;
-                    }
-                    // Keep the stream alive (silence) while we wait a second before trying again.
+                    // Keep the stream alive (silence) while we wait a second before trying again; a newly
+                    // chosen device is tried at once.
                     let until = Instant::now() + Duration::from_secs(1);
-                    while Instant::now() < until && !stop.load(Ordering::SeqCst) {
+                    while Instant::now() < until && !stop.load(Ordering::SeqCst) && device.generation() == generation {
                         on_frame(&silence);
                         thread::sleep(Duration::from_millis(FRAME_DURATION_MS));
                     }
+                    pace = Pace::new();
                 }
             }
             if stop.load(Ordering::SeqCst) {
@@ -209,20 +334,44 @@ fn default_id(enumerator: &DeviceEnumerator, dir: Direction) -> Option<String> {
     enumerator.get_default_device(dir).ok().and_then(|d| d.get_id().ok())
 }
 
-fn capture_loop(
-    source: CaptureSource,
-    device_id: Option<String>,
-    stop: &AtomicBool,
-    on_frame: &mut dyn FnMut(&[f32]),
-    ever_ran: &mut bool,
-) -> Result<bool> {
-    let _ = initialize_mta();
+/// Frames sent against the wall clock since a capture stream began (see [`capture_loop`]).
+struct Pace {
+    started: Instant,
+    produced: u64,
+}
+
+impl Pace {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            produced: 0,
+        }
+    }
+}
+
+/// An audio client recording `device_id` (or the default device for `source`, or one app).
+fn open_capture_client(source: CaptureSource, device_id: &Option<String>) -> Result<(wasapi::AudioClient, bool)> {
+    let fmt = f32_format();
+    if let Some(exe) = device_id.as_deref().and_then(|id| id.strip_prefix(APP_PREFIX)) {
+        let pid = app_process(exe).ok_or_else(|| anyhow::Error::new(AppNotRunning(app_display_name(exe))))?;
+        let mut client = wasapi::AudioClient::new_application_loopback_client(pid, true)
+            .map_err(|e| anyhow!("record {exe}: {e}"))?;
+        // A process loopback stream has no device period to ask for; 10 ms matches our frames.
+        let mode = StreamMode::EventsShared {
+            autoconvert: true,
+            buffer_duration_hns: 100_000,
+        };
+        client
+            .initialize_client(&fmt, Direction::Capture, mode, None)
+            .map_err(|e| anyhow!("initialize capture of {exe}: {e}"))?;
+        return Ok((client, false));
+    }
     let enumerator = DeviceEnumerator::new().map_err(|e| anyhow!("enumerator: {e}"))?;
     let default_dir = match source {
         CaptureSource::Loopback => Direction::Render,
         CaptureSource::Microphone => Direction::Capture,
     };
-    let device = match &device_id {
+    let device = match device_id {
         Some(id) => enumerator.get_device(id),
         None => enumerator.get_default_device(default_dir),
     }
@@ -230,9 +379,7 @@ fn capture_loop(
         CaptureSource::Loopback => anyhow!("open output device: {e}"),
         CaptureSource::Microphone => anyhow!("open microphone: {e}"),
     })?;
-
     let mut client = device.get_iaudioclient().map_err(|e| anyhow!("audio client: {e}"))?;
-    let fmt = f32_format();
     let (_def, min_period) = client.get_device_period().map_err(|e| anyhow!("period: {e}"))?;
     let mode = StreamMode::EventsShared {
         autoconvert: true,
@@ -242,43 +389,83 @@ fn capture_loop(
     client
         .initialize_client(&fmt, Direction::Capture, mode, None)
         .map_err(|e| anyhow!("initialize capture: {e}"))?;
+    Ok((client, device_id.is_none()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn capture_loop(
+    source: CaptureSource,
+    device_id: Option<String>,
+    slot: &DeviceSlot,
+    generation: u64,
+    stop: &AtomicBool,
+    on_frame: &mut dyn FnMut(&[f32]),
+    opened: &mut bool,
+    pace: &mut Pace,
+    latency: &Gauge,
+) -> Result<Restart> {
+    let _ = initialize_mta();
+    let (client, follow_default) = open_capture_client(source, &device_id)?;
     let event = client.set_get_eventhandle().map_err(|e| anyhow!("event handle: {e}"))?;
     let capture = client
         .get_audiocaptureclient()
         .map_err(|e| anyhow!("capture client: {e}"))?;
     client.start_stream().map_err(|e| anyhow!("start: {e}"))?;
-    *ever_ran = true;
-    let follow_default = device_id.is_none();
-    let mut default_now = if follow_default {
-        default_id(&enumerator, default_dir)
+    *opened = true;
+    let default_dir = match source {
+        CaptureSource::Loopback => Direction::Render,
+        CaptureSource::Microphone => Direction::Capture,
+    };
+    let enumerator = if follow_default {
+        DeviceEnumerator::new().ok()
     } else {
         None
     };
+    let mut default_now = enumerator.as_ref().and_then(|e| default_id(e, default_dir));
     let mut last_check = Instant::now();
 
     let frame_bytes = FRAME_VALUES * 4;
     let mut queue: VecDeque<u8> = VecDeque::with_capacity(frame_bytes * 16);
     let mut pcm = vec![0f32; FRAME_VALUES];
     let silence = vec![0f32; FRAME_VALUES];
-    let started = Instant::now();
-    let mut produced: u64 = 0; // frames emitted
     let mut had_data = false;
 
     while !stop.load(Ordering::SeqCst) {
         let _ = event.wait_for_event(10); // timeout is fine, handled below
-        if follow_default && last_check.elapsed() > Duration::from_secs(2) {
+        if slot.generation() != generation {
+            let _ = client.stop_stream();
+            return Ok(Restart::Switched);
+        }
+        if let Some(enumerator) = enumerator
+            .as_ref()
+            .filter(|_| last_check.elapsed() > Duration::from_secs(2))
+        {
             last_check = Instant::now();
-            let now = default_id(&enumerator, default_dir);
+            let now = default_id(enumerator, default_dir);
             if now.is_some() && now != default_now {
                 let _ = client.stop_stream();
-                return Ok(true);
+                return Ok(Restart::DefaultChanged);
             }
             default_now = now;
         }
-        capture
+        let before = queue.len();
+        let info = capture
             .read_from_device_to_deque(&mut queue)
             .map_err(|e| anyhow!("read: {e}"))?;
+        // When the newest sample in the queue was recorded (the packet's first frame plus its length).
+        let newest_hns = (queue.len() > before && info.timestamp > 0).then(|| {
+            let frames = ((queue.len() - before) / (CHANNELS * 4)) as u64;
+            info.timestamp + frames * 10_000_000 / SAMPLE_RATE as u64
+        });
         while queue.len() >= frame_bytes {
+            if let Some(newest) = newest_hns {
+                // Age of this frame's first sample: since the newest one, plus what is queued before it.
+                let queued_ms = (queue.len() / (CHANNELS * 4)) as f32 * 1000.0 / SAMPLE_RATE as f32;
+                let since_ms = qpc_hns().saturating_sub(newest) as f32 / 10_000.0;
+                if since_ms < 1000.0 {
+                    latency.record(since_ms + queued_ms);
+                }
+            }
             let (a, b) = queue.as_slices();
             let mut bytes = Vec::with_capacity(frame_bytes);
             if a.len() >= frame_bytes {
@@ -290,28 +477,170 @@ fn capture_loop(
             queue.drain(..frame_bytes);
             bytes_to_f32(&bytes, &mut pcm);
             on_frame(&pcm);
-            produced += 1;
+            pace.produced += 1;
             had_data = true;
         }
         // Keep pace with the wall clock when the device is silent.
-        let expected = (started.elapsed().as_millis() as u64) / FRAME_DURATION_MS;
-        if queue.is_empty() && produced + 2 < expected {
-            let mut missing = expected - produced - 1;
+        let expected = (pace.started.elapsed().as_millis() as u64) / FRAME_DURATION_MS;
+        if queue.is_empty() && pace.produced + 2 < expected {
+            let mut missing = expected - pace.produced - 1;
             // Never synthesise more than 200 ms at once (e.g. after a long OS stall).
             if missing > 20 {
                 missing = 1;
             }
             for _ in 0..missing {
                 on_frame(&silence);
-                produced += 1;
+                pace.produced += 1;
             }
         }
-        if !had_data && started.elapsed() > Duration::from_secs(3600 * 24) {
+        if !had_data && pace.started.elapsed() > Duration::from_secs(3600 * 24) {
             break;
         }
     }
     let _ = client.stop_stream();
-    Ok(false)
+    Ok(Restart::Stopped)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Apps playing sound
+// ---------------------------------------------------------------------------------------------
+
+/// An app that plays (or recently played) sound, for the "one app only" choice of the sound stream.
+#[derive(Debug, Clone, Serialize)]
+pub struct AppInfo {
+    /// [`APP_PREFIX`] followed by the lower-case exe name, e.g. `app:spotify.exe`. Stays the same when the
+    /// app is restarted (its process id does not).
+    pub id: String,
+    pub name: String,
+    /// Playing right now (not just holding an idle audio session).
+    pub active: bool,
+}
+
+/// Apps with an audio session on any output device, playing ones first. Crosswire itself and the Windows
+/// system sounds are left out.
+pub fn list_audio_apps() -> Result<Vec<AppInfo>> {
+    let _ = initialize_mta();
+    let enumerator = DeviceEnumerator::new().map_err(|e| anyhow!("enumerator: {e}"))?;
+    let coll = enumerator
+        .get_device_collection(Direction::Render)
+        .map_err(|e| anyhow!("collection: {e}"))?;
+    let own = std::process::id();
+    let mut apps: Vec<AppInfo> = Vec::new();
+    for dev in &coll {
+        let Ok(dev) = dev else { continue };
+        let Ok(manager) = dev.get_iaudiosessionmanager() else {
+            continue;
+        };
+        let Ok(sessions) = manager.get_audiosessionenumerator() else {
+            continue;
+        };
+        for session in &sessions {
+            let Ok(session) = session else { continue };
+            let Ok(pid) = session.get_process_id() else { continue };
+            if pid == 0 || pid == own {
+                continue;
+            }
+            let active = matches!(session.get_state(), Ok(wasapi::SessionState::Active));
+            if matches!(session.get_state(), Ok(wasapi::SessionState::Expired)) {
+                continue;
+            }
+            let Some(exe) = process_exe(pid) else { continue };
+            let id = format!("{APP_PREFIX}{}", exe.to_lowercase());
+            if let Some(a) = apps.iter_mut().find(|a| a.id == id) {
+                a.active |= active;
+                continue;
+            }
+            let shown = session
+                .get_display_name()
+                .ok()
+                .filter(|n| !n.is_empty() && !n.starts_with('@'))
+                .unwrap_or_else(|| app_display_name(&exe));
+            apps.push(AppInfo {
+                id,
+                name: shown,
+                active,
+            });
+        }
+    }
+    apps.sort_by(|a, b| {
+        b.active
+            .cmp(&a.active)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(apps)
+}
+
+/// "spotify.exe" -> "Spotify": what to call an app that does not name its audio session.
+pub fn app_display_name(exe: &str) -> String {
+    let stem = exe.rsplit(['\\', '/']).next().unwrap_or(exe);
+    let stem = stem
+        .strip_suffix(".exe")
+        .or_else(|| stem.strip_suffix(".EXE"))
+        .unwrap_or(stem);
+    let mut c = stem.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => exe.to_string(),
+    }
+}
+
+/// File name of a process's exe ("Spotify.exe"), if it can be read.
+fn process_exe(pid: u32) -> Option<String> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // SAFETY: the handle is closed below; the buffer and its length describe valid memory.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(h);
+        r.ok()?;
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        path.rsplit('\\').next().map(str::to_string)
+    }
+}
+
+/// The process to record for an exe name: the first one whose parent is not the same app, so that
+/// including its process tree covers helper processes too (a browser plays sound from a child process).
+fn app_process(exe: &str) -> Option<u32> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let mut procs: Vec<(u32, u32, String)> = Vec::new();
+    // SAFETY: the snapshot handle is closed below; the entry carries its own size as the API requires.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut e = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut ok = Process32FirstW(snap, &mut e).is_ok();
+        while ok {
+            let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+            procs.push((
+                e.th32ProcessID,
+                e.th32ParentProcessID,
+                String::from_utf16_lossy(&e.szExeFile[..n]).to_lowercase(),
+            ));
+            ok = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    pick_root_process(&procs, &exe.to_lowercase())
+}
+
+/// From `(pid, parent pid, exe)` entries, the first process of `exe` whose parent is another program.
+fn pick_root_process(procs: &[(u32, u32, String)], exe: &str) -> Option<u32> {
+    let same: Vec<&(u32, u32, String)> = procs.iter().filter(|p| p.2 == exe).collect();
+    same.iter()
+        .find(|p| !same.iter().any(|q| q.0 == p.1))
+        .or(same.first())
+        .map(|p| p.0)
 }
 
 /// Generates a sine wave in real time instead of capturing (inaudible stand-in for tests).
@@ -349,14 +678,19 @@ where
 // Playback
 // ---------------------------------------------------------------------------------------------
 
-/// Play from `playout` on `device_id` (default render device if `None`).
+/// Play from `playout` on the device in `device` (default render device if `None`); choosing another
+/// device there while it plays switches to it (back to the last working one if it will not open).
 ///
 /// Like [`spawn_capture`] this recovers by itself: an unplugged device is retried every second, and the
 /// default device is followed when Windows changes it.
+///
+/// `latency` receives how long a sample written now takes to reach the speaker: what is already queued
+/// in the device buffer plus the latency Windows reports for the stream.
 pub fn spawn_renderer<W, E>(
-    device_id: Option<String>,
+    device: Arc<DeviceSlot>,
     playout: Arc<Mutex<Playout>>,
     meter: Arc<Meter>,
+    latency: Arc<Gauge>,
     on_warn: W,
     on_error: E,
 ) -> AudioThread
@@ -367,10 +701,29 @@ where
     AudioThread::spawn("audio-render", move |stop| {
         let mut ever_ran = false;
         let mut warned = false;
+        let mut good: Option<Option<String>> = None;
         loop {
-            match render_loop(device_id.clone(), playout.clone(), meter.clone(), &stop, &mut ever_ran) {
-                Ok(false) => return,
-                Ok(true) => on_warn("The default audio output changed; following it.".into()),
+            let (device_id, generation) = device.get();
+            let mut opened = false;
+            latency.clear();
+            let result = render_loop(
+                device_id.clone(),
+                &device,
+                generation,
+                playout.clone(),
+                meter.clone(),
+                &latency,
+                &stop,
+                &mut opened,
+            );
+            if opened {
+                ever_ran = true;
+                good = Some(device_id.clone());
+            }
+            match result {
+                Ok(Restart::Stopped) => return,
+                Ok(Restart::DefaultChanged) => on_warn("The default audio output changed; following it.".into()),
+                Ok(Restart::Switched) => {}
                 Err(e) => {
                     if stop.load(Ordering::SeqCst) {
                         return;
@@ -378,6 +731,13 @@ where
                     if !ever_ran {
                         on_error(e);
                         return;
+                    }
+                    if let Some(prev) = good.clone().filter(|g| !opened && *g != device_id) {
+                        on_warn(format!(
+                            "Could not open that output ({e:#}); went back to the previous one."
+                        ));
+                        device.revert(generation, prev);
+                        continue;
                     }
                     if !warned {
                         on_warn(format!("Audio device lost ({e:#}). Waiting for it to come back..."));
@@ -398,13 +758,17 @@ where
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_loop(
     device_id: Option<String>,
+    slot: &DeviceSlot,
+    generation: u64,
     playout: Arc<Mutex<Playout>>,
     meter: Arc<Meter>,
+    latency: &Gauge,
     stop: &AtomicBool,
-    ever_ran: &mut bool,
-) -> Result<bool> {
+    opened: &mut bool,
+) -> Result<Restart> {
     let _ = initialize_mta();
     let enumerator = DeviceEnumerator::new().map_err(|e| anyhow!("enumerator: {e}"))?;
     let device = match &device_id {
@@ -427,6 +791,10 @@ fn render_loop(
     let render = client
         .get_audiorenderclient()
         .map_err(|e| anyhow!("render client: {e}"))?;
+    let stream_ms = client
+        .get_stream_latency()
+        .map(|hns| hns as f32 / 10_000.0)
+        .unwrap_or(0.0);
 
     let mut pcm: Vec<f32> = Vec::new();
     let mut bytes: Vec<u8> = Vec::new();
@@ -447,12 +815,15 @@ fn render_loop(
         render
             .write_to_device(&bytes, None)
             .map_err(|e| anyhow!("write: {e}"))?;
+        if let Ok(queued) = client.get_current_padding() {
+            latency.record(queued as f32 * 1000.0 / SAMPLE_RATE as f32 + stream_ms);
+        }
         Ok(())
     };
 
     fill(&client)?; // prime with silence so the device starts without an underrun
     client.start_stream().map_err(|e| anyhow!("start: {e}"))?;
-    *ever_ran = true;
+    *opened = true;
     let follow_default = device_id.is_none();
     let mut default_now = if follow_default {
         default_id(&enumerator, Direction::Render)
@@ -462,19 +833,23 @@ fn render_loop(
     let mut last_check = Instant::now();
     while !stop.load(Ordering::SeqCst) {
         let _ = event.wait_for_event(100);
+        if slot.generation() != generation {
+            let _ = client.stop_stream();
+            return Ok(Restart::Switched);
+        }
         if follow_default && last_check.elapsed() > Duration::from_secs(2) {
             last_check = Instant::now();
             let now = default_id(&enumerator, Direction::Render);
             if now.is_some() && now != default_now {
                 let _ = client.stop_stream();
-                return Ok(true);
+                return Ok(Restart::DefaultChanged);
             }
             default_now = now;
         }
         fill(&client)?;
     }
     let _ = client.stop_stream();
-    Ok(false)
+    Ok(Restart::Stopped)
 }
 
 /// Offline sink: pulls from `playout` in real time and writes a 16-bit PCM WAV file.

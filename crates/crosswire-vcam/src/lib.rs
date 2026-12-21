@@ -1,14 +1,15 @@
 //! Virtual camera media source for Windows 11 (`MFCreateVirtualCamera`).
 //!
 //! This DLL is loaded by the Windows *Frame Server* service, not by our app. It exposes one camera
-//! (1280x720 NV12 @ 30 fps) whose pictures come from the app through shared memory:
+//! (NV12 @ 30 fps, 1920x1080 or 1280x720, whichever the camera app picks) whose pictures come from the app through
+//! shared memory:
 //!
 //! ```text
 //! app (user session)  --shared memory-->  this DLL (Frame Server)  --> Teams / Zoom / Chrome ...
 //! ```
 //!
 //! Frames travel through the named shared-memory section `Global\KeyErrorFinn.CrosswireVCam` (see "Frame feed" below);
-//! frames whose size isn't 1280x720 are ignored (the app scales).
+//! the app writes frames at their own size (up to 1920x1080) and this DLL scales them to the size the camera app picked.
 //! While nobody is feeding the camera the camera shows a dark grey "no signal" picture.
 //!
 //! The DLL must be registered once, as administrator, under `HKLM\SOFTWARE\Classes\CLSID\{CLSID}`
@@ -19,7 +20,7 @@
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -34,16 +35,18 @@ use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
 use windows::Win32::System::Memory::{
-    CreateFileMappingW, MapViewOfFile, FILE_MAP_READ, FILE_MAP_WRITE, PAGE_READWRITE,
+    CreateFileMappingW, MapViewOfFile, VirtualQuery, FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_BASIC_INFORMATION,
+    PAGE_READWRITE,
 };
 
 /// CLSID of the media source. Keep in sync with `crosswire_core::vcam::CLSID` and the install script.
 pub const CLSID_VCAM: GUID = GUID::from_u128(0x5b7c2e6a_3f1d_4c8b_9a52_6d0e1f4b7a31);
 
-const WIDTH: u32 = 1280;
-const HEIGHT: u32 = 720;
+/// The sizes the camera offers, the default first. 720p stays for apps and older PCs that ask for it.
+const SIZES: [(u32, u32); 2] = [(1920, 1080), (1280, 720)];
 const FPS: u32 = 30;
-const FRAME_BYTES: usize = (WIDTH * HEIGHT * 3 / 2) as usize;
+/// The largest frame the app may write into the shared memory.
+const MAX_FRAME_BYTES: usize = 1920 * 1080 * 3 / 2;
 const MAGIC: u32 = 0x4356_5743; // "CWVC"
 const LOG_PATH: &str = "C:\\ProgramData\\KeyErrorFinn\\Crosswire\\vcam.log";
 
@@ -67,7 +70,9 @@ fn log(msg: &str) {
 // The app writes the newest frame into a named section; every instance of this DLL (Frame Server may
 // host the source in more than one process) reads it directly, so there is no connection to lose.
 // Layout: u32 magic, u32 seq (odd while the writer is busy), u32 width, u32 height,
-// u32 reader ticks (we bump it so the app can tell somebody is reading), pad to 32, NV12 frame.
+// u32 reader ticks (we bump it so the app can tell somebody is reading), pad to 32, NV12 frame of width x height.
+// Versions up to 0.4 sized the section for one 1280x720 frame and only accepted that size; the app reads the section's
+// size to tell which kind of DLL it is talking to.
 
 const SHM_NAME: &str = "Global\\KeyErrorFinn.CrosswireVCam";
 
@@ -76,10 +81,12 @@ fn shm_name() -> windows::core::HSTRING {
     windows::core::HSTRING::from(std::env::var("CROSSWIRE_VCAM_SHM").unwrap_or_else(|_| SHM_NAME.to_string()))
 }
 const SHM_HEADER: usize = 32;
-const SHM_SIZE: usize = SHM_HEADER + FRAME_BYTES;
+const SHM_SIZE: usize = SHM_HEADER + MAX_FRAME_BYTES;
 
 struct Shm {
     base: *mut u8,
+    /// Bytes available for the frame (the section can be smaller than ours if an older DLL created it).
+    capacity: usize,
 }
 unsafe impl Send for Shm {}
 unsafe impl Sync for Shm {}
@@ -120,25 +127,44 @@ impl Shm {
                     return None;
                 }
             };
-            let view = MapViewOfFile(h, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, SHM_SIZE);
+            // Map the whole section, whatever its size.
+            let view = MapViewOfFile(h, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 0);
             if view.Value.is_null() {
                 log("MapViewOfFile failed");
                 return None;
             }
-            log("shared memory ready");
+            let mut info = MEMORY_BASIC_INFORMATION::default();
+            let size = if VirtualQuery(
+                Some(view.Value),
+                &mut info,
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            ) == 0
+            {
+                SHM_HEADER
+            } else {
+                info.RegionSize
+            };
+            log(&format!("shared memory ready ({size} bytes)"));
             Some(Shm {
                 base: view.Value as *mut u8,
+                capacity: size.saturating_sub(SHM_HEADER),
             })
         }
     }
 }
+
+/// One NV12 picture and its size.
+type Frame = (u32, u32, Arc<Vec<u8>>);
 
 struct FeedState {
     shm: Option<Shm>,
     tried: u32,
     last_seq: u32,
     changed: Option<Instant>,
-    latest: Option<Arc<Vec<u8>>>,
+    /// The newest frame as the app wrote it.
+    latest: Option<Frame>,
+    /// `latest` scaled to the size last asked for.
+    scaled: Option<Frame>,
 }
 
 struct Feed {
@@ -156,6 +182,7 @@ fn feed() -> Arc<Feed> {
                 last_seq: 0,
                 changed: None,
                 latest: None,
+                scaled: None,
             }),
         })
     })
@@ -163,8 +190,8 @@ fn feed() -> Arc<Feed> {
 }
 
 impl Feed {
-    /// The picture to show right now.
-    fn current(&self) -> Arc<Vec<u8>> {
+    /// The picture to show right now, `width` x `height`.
+    fn current(&self, width: u32, height: u32) -> Arc<Vec<u8>> {
         let mut st = self.st.lock().unwrap();
         if st.shm.is_none() {
             // Retry about once a second: creating the section can fail early in the service's life.
@@ -176,18 +203,24 @@ impl Feed {
         if let Some(shm) = &st.shm {
             shm.word(4).fetch_add(1, Ordering::Relaxed);
             let s1 = shm.word(1).load(Ordering::Acquire);
+            let (w, h) = (shm.word(2).load(Ordering::Relaxed), shm.word(3).load(Ordering::Relaxed));
+            let bytes = frame_bytes(w, h);
             let ok = shm.word(0).load(Ordering::Relaxed) == MAGIC
                 && s1 % 2 == 0
-                && shm.word(2).load(Ordering::Relaxed) == WIDTH
-                && shm.word(3).load(Ordering::Relaxed) == HEIGHT;
+                && w > 0
+                && h > 0
+                && w.is_multiple_of(2)
+                && h.is_multiple_of(2)
+                && bytes <= shm.capacity;
             if ok && s1 != st.last_seq {
-                let mut copy = vec![0u8; FRAME_BYTES];
-                unsafe { std::ptr::copy_nonoverlapping(shm.base.add(SHM_HEADER), copy.as_mut_ptr(), FRAME_BYTES) };
+                let mut copy = vec![0u8; bytes];
+                unsafe { std::ptr::copy_nonoverlapping(shm.base.add(SHM_HEADER), copy.as_mut_ptr(), bytes) };
                 std::sync::atomic::fence(Ordering::Acquire);
                 if shm.word(1).load(Ordering::Relaxed) == s1 {
                     st.last_seq = s1;
                     st.changed = Some(Instant::now());
-                    st.latest = Some(Arc::new(copy));
+                    st.latest = Some((w, h, Arc::new(copy)));
+                    st.scaled = None;
                 }
             }
         }
@@ -201,22 +234,80 @@ impl Feed {
             });
         }
         if fresh {
-            if let Some(f) = &st.latest {
-                return f.clone();
+            if let Some((w, h, f)) = &st.latest {
+                if (*w, *h) == (width, height) {
+                    return f.clone();
+                }
+                // Scale once per new frame, not once per delivered sample.
+                if let Some((sw, sh, s)) = &st.scaled {
+                    if (*sw, *sh) == (width, height) {
+                        return s.clone();
+                    }
+                }
+                let mut out = Vec::new();
+                scale_nv12_letterbox(f, *w, *h, width, height, &mut out);
+                let out = Arc::new(out);
+                st.scaled = Some((width, height, out.clone()));
+                return out;
             }
         }
-        no_signal()
+        no_signal(width, height)
     }
 }
 
-fn no_signal() -> Arc<Vec<u8>> {
-    static F: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
-    F.get_or_init(|| {
-        let mut v = vec![128u8; FRAME_BYTES];
-        v[..(WIDTH * HEIGHT) as usize].fill(40);
-        Arc::new(v)
-    })
-    .clone()
+fn frame_bytes(width: u32, height: u32) -> usize {
+    width as usize * height as usize * 3 / 2
+}
+
+/// Dark grey picture shown while nobody feeds the camera.
+fn no_signal(width: u32, height: u32) -> Arc<Vec<u8>> {
+    static CACHE: Mutex<Vec<Frame>> = Mutex::new(Vec::new());
+    let mut cache = CACHE.lock().unwrap();
+    if let Some((_, _, f)) = cache.iter().find(|(w, h, _)| (*w, *h) == (width, height)) {
+        return f.clone();
+    }
+    let mut v = vec![128u8; frame_bytes(width, height)];
+    v[..(width * height) as usize].fill(40);
+    let f = Arc::new(v);
+    cache.push((width, height, f.clone()));
+    f
+}
+
+/// Scale `src` (NV12, even dimensions) into a `dw`x`dh` NV12 frame, keeping the aspect ratio and filling the borders
+/// with black. Nearest-neighbour: cheap, and fine for a webcam picture. Same as `crosswire_core::vcam`'s, which
+/// versions up to 0.4 used before writing (this DLL can't depend on that crate).
+pub fn scale_nv12_letterbox(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32, out: &mut Vec<u8>) {
+    let (sw, sh, dw, dh) = (sw as usize, sh as usize, dw as usize, dh as usize);
+    out.clear();
+    out.resize(dw * dh * 3 / 2, 0);
+    out[..dw * dh].fill(16);
+    out[dw * dh..].fill(128);
+    // Largest even-sized box with the source's aspect ratio that fits.
+    let (mut tw, mut th) = if sw * dh >= sh * dw {
+        (dw, sh * dw / sw)
+    } else {
+        (sw * dh / sh, dh)
+    };
+    tw &= !1;
+    th &= !1;
+    let (ox, oy) = (((dw - tw) / 2) & !1, ((dh - th) / 2) & !1);
+    for y in 0..th {
+        let sy = y * sh / th;
+        let row = &mut out[(oy + y) * dw + ox..(oy + y) * dw + ox + tw];
+        for (x, px) in row.iter_mut().enumerate() {
+            *px = src[sy * sw + x * sw / tw];
+        }
+    }
+    let (cb, sb) = (dw * dh, sw * sh);
+    for y in 0..th / 2 {
+        let sy = y * (sh / 2) / (th / 2);
+        for x in 0..tw / 2 {
+            let sx = x * (sw / 2) / (tw / 2);
+            let (d, s) = (cb + (oy / 2 + y) * dw + (ox / 2 + x) * 2, sb + sy * sw + sx * 2);
+            out[d] = src[s];
+            out[d + 1] = src[s + 1];
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -227,19 +318,20 @@ fn pack(hi: u32, lo: u32) -> u64 {
     ((hi as u64) << 32) | lo as u64
 }
 
-fn media_type() -> Result<IMFMediaType> {
+fn media_type(width: u32, height: u32) -> Result<IMFMediaType> {
     unsafe {
         let mt = MFCreateMediaType()?;
         mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
         mt.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
         mt.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
-        mt.SetUINT64(&MF_MT_FRAME_SIZE, pack(WIDTH, HEIGHT))?;
+        mt.SetUINT64(&MF_MT_FRAME_SIZE, pack(width, height))?;
         mt.SetUINT64(&MF_MT_FRAME_RATE, pack(FPS, 1))?;
         mt.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))?;
         mt.SetUINT32(&MF_MT_ALL_SAMPLES_INDEPENDENT, 1)?;
-        mt.SetUINT32(&MF_MT_DEFAULT_STRIDE, WIDTH)?;
-        mt.SetUINT32(&MF_MT_SAMPLE_SIZE, FRAME_BYTES as u32)?;
-        mt.SetUINT32(&MF_MT_AVG_BITRATE, 8 * FRAME_BYTES as u32 * FPS)?;
+        mt.SetUINT32(&MF_MT_DEFAULT_STRIDE, width)?;
+        let bytes = frame_bytes(width, height) as u32;
+        mt.SetUINT32(&MF_MT_SAMPLE_SIZE, bytes)?;
+        mt.SetUINT32(&MF_MT_AVG_BITRATE, 8 * bytes * FPS)?;
         // The app delivers BT.709, limited-range video; say so, so apps don't have to guess (a wrong
         // guess shows up as a colour cast).
         mt.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?;
@@ -286,6 +378,8 @@ struct Pace {
 struct StreamShared {
     m: Mutex<Pace>,
     cv: Condvar,
+    /// Picture size the camera app picked (`pack(width, height)`), set on every Start.
+    size: AtomicU64,
 }
 
 #[implement(IMFMediaStream2)]
@@ -307,6 +401,7 @@ impl Stream {
                 stop: false,
             }),
             cv: Condvar::new(),
+            size: AtomicU64::new(pack(SIZES[0].0, SIZES[0].1)),
         });
         let (s2, q2) = (shared.clone(), SendWrap(queue.clone()));
         let worker = std::thread::Builder::new()
@@ -320,6 +415,10 @@ impl Stream {
             shared,
             worker: Mutex::new(Some(worker)),
         })
+    }
+
+    fn set_size(&self, width: u32, height: u32) {
+        self.shared.size.store(pack(width, height), Ordering::Relaxed);
     }
 
     fn set_running(&self, running: bool) {
@@ -371,7 +470,8 @@ fn stream_worker(shared: Arc<StreamShared>, queue: IMFMediaEventQueue) {
             // Behind schedule (first frame, or the consumer paused): don't try to catch up.
             next = now + period;
         }
-        let frame = feed.current();
+        let size = shared.size.load(Ordering::Relaxed);
+        let frame = feed.current((size >> 32) as u32, size as u32);
         if let Err(e) = unsafe { deliver(&queue, &frame, token.as_ref().map(|t| &t.0)) } {
             log(&format!("deliver failed: {e}"));
         }
@@ -484,9 +584,13 @@ impl Source {
                 MFFrameSourceTypes_Color.0 as u32,
             )?;
 
-            let mt = media_type()?;
-            let sd = MFCreateStreamDescriptor(0, &[Some(mt.clone())])?;
-            sd.GetMediaTypeHandler()?.SetCurrentMediaType(&mt)?;
+            let types = SIZES
+                .iter()
+                .map(|&(w, h)| media_type(w, h).map(Some))
+                .collect::<Result<Vec<_>>>()?;
+            let sd = MFCreateStreamDescriptor(0, &types)?;
+            sd.GetMediaTypeHandler()?
+                .SetCurrentMediaType(types[0].as_ref().unwrap())?;
             stream_attributes(&sd.cast::<IMFAttributes>()?)?;
 
             let mut b = None;
@@ -555,18 +659,22 @@ impl IMFMediaSource_Impl for Source_Impl {
     }
     fn Start(
         &self,
-        _ppresentationdescriptor: Ref<IMFPresentationDescriptor>,
+        ppresentationdescriptor: Ref<IMFPresentationDescriptor>,
         _pguidtimeformat: *const GUID,
         _pvarstartposition: *const PROPVARIANT,
     ) -> Result<()> {
         self.check()?;
-        log("source Start");
         let stream = self
             .stream
             .lock()
             .unwrap()
             .clone()
             .ok_or_else(|| windows::core::Error::from(MF_E_SHUTDOWN))?;
+        // The camera app picks one of our media types on the stream descriptor; Start brings its choice (this is how
+        // Microsoft's VirtualCamera sample learns it, too).
+        let (w, h) = chosen_size(ppresentationdescriptor.as_ref()).unwrap_or(SIZES[0]);
+        log(&format!("source Start {w}x{h}"));
+        stream.set_size(w, h);
         unsafe {
             let unk: IUnknown = stream.to_interface::<IMFMediaStream2>().cast()?;
             let first = !self.started_once.swap(true, Ordering::SeqCst);
@@ -612,6 +720,24 @@ impl IMFMediaSource_Impl for Source_Impl {
             let _ = self.queue.Shutdown();
         }
         Ok(())
+    }
+}
+
+/// The frame size of the current media type of the first stream in `pd`, if it is one we offer.
+fn chosen_size(pd: Option<&IMFPresentationDescriptor>) -> Option<(u32, u32)> {
+    unsafe {
+        let mut selected = BOOL(0);
+        let mut sd = None;
+        pd?.GetStreamDescriptorByIndex(0, &mut selected, &mut sd).ok()?;
+        let packed = sd?
+            .GetMediaTypeHandler()
+            .ok()?
+            .GetCurrentMediaType()
+            .ok()?
+            .GetUINT64(&MF_MT_FRAME_SIZE)
+            .ok()?;
+        let size = ((packed >> 32) as u32, packed as u32);
+        SIZES.contains(&size).then_some(size)
     }
 }
 

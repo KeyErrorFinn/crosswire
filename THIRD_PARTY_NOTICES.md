@@ -42,6 +42,15 @@ Libraries of note:
   photos** (`band.webp`, `hero-nearby.webp`) were generated for Crosswire with an image model; both are under the same
   licences as the code. How they were made is in [docs/ART.md](docs/ART.md).
 
+## VB-CABLE (shipped with the installer, not part of Crosswire)
+
+The Windows installer carries **VB-CABLE**, a virtual audio cable by VB-Audio Software (Vincent Burel), as the
+unchanged driver package `VBCABLE_Driver_Pack46.zip` from [www.vb-cable.com](https://vb-cable.com/), unpacked into the
+`vbcable` folder next to the app. Crosswire only starts VB-Audio's own setup program from there when you ask it to.
+VB-CABLE is donationware, all participations are welcome; VB-Audio allows shipping it this way under its
+[licensing terms](https://vb-audio.com/Services/licensing.htm). Its licence is in `vbcable\readme.txt`. Only the
+single free VB-CABLE is shipped (VB-Audio does not allow bundling VB-CABLE A+B or C+D).
+
 ## README chart lettering
 
 The README's history charts are lettered with outlines taken from **Patrick Hand**, Copyright (c) 2010-2012 Patrick
@@ -57,5 +66,5 @@ The Patch logo, the icons and the interface are original to this project. The ei
 
 "Crosswire" is the name of this project. Other programs and products share the name (a few unrelated projects use it);
 this one is unaffiliated with them, which is why names in shared namespaces carry `KeyErrorFinn`. Windows, Android,
-Hyper-V, Teams, Zoom, Chrome, OBS, VB-Cable and other names belong to their owners; Crosswire is not affiliated with or
+Hyper-V, Teams, Zoom, Chrome, OBS, VB-CABLE and other names belong to their owners; Crosswire is not affiliated with or
 endorsed by them.

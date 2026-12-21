@@ -10,6 +10,7 @@ use std::thread::JoinHandle;
 use anyhow::{anyhow, bail, Context, Result};
 use tracing::info;
 
+use crate::device::DeviceSlot;
 use crate::video::{ColorInfo, Matrix};
 use serde::Serialize;
 use windows::core::{GUID, PWSTR};
@@ -99,11 +100,29 @@ fn enum_activates() -> Result<Vec<IMFActivate>> {
             }
             CoTaskMemFree(Some(arr as *const _));
         }
+        // Never our own virtual camera (it would film itself); webcams before capture cards and other
+        // virtual cameras, so the first in the list is the one people mean.
+        out.retain(|a| !is_own_camera(&alloc_string(a, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME)));
+        out.sort_by_key(|a| rank(&alloc_string(a, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME)));
         Ok(out)
     }
 }
 
-/// Cameras currently attached.
+fn is_own_camera(name: &str) -> bool {
+    name.eq_ignore_ascii_case(crate::vcam::CAMERA_NAME)
+}
+
+/// 0 for what looks like a webcam, 1 for capture cards and virtual cameras (stable sort keeps the rest of the
+/// system's order).
+fn rank(name: &str) -> u8 {
+    const NOT_A_WEBCAM: [&str; 9] = [
+        "capture", "hd60", "4k60", "cam link", "virtual", "obs", "ndi", "xsplit", "screen",
+    ];
+    let n = name.to_ascii_lowercase();
+    u8::from(NOT_A_WEBCAM.iter().any(|w| n.contains(w)))
+}
+
+/// Cameras currently attached, webcams first (see [`rank`]).
 pub fn list_cameras() -> Result<Vec<CameraInfo>> {
     let _g = MfGuard::new()?;
     Ok(enum_activates()?
@@ -137,18 +156,24 @@ impl Drop for CameraThread {
     }
 }
 
-/// Capture from `device_id` (None = first camera) at roughly `width`x`height` @ `fps`.
+/// Capture from the camera in `device` (None = first camera) at `width`x`height` @ `fps`, or at 1280x720
+/// if the camera cannot do that size (frames carry their real size; `on_warn` says so once).
 /// `on_frame` runs on the capture thread; keep it quick. `on_error` is called once on failure.
-pub fn spawn_camera<F, E>(
-    device_id: Option<String>,
+///
+/// Choosing another camera in `device` while it runs switches to it; if that one will not open, it goes
+/// back to the last camera that worked and says so through `on_warn`.
+pub fn spawn_camera<F, W, E>(
+    device: Arc<DeviceSlot>,
     width: u32,
     height: u32,
     fps: u32,
     mut on_frame: F,
+    on_warn: W,
     on_error: E,
 ) -> CameraThread
 where
     F: FnMut(&Frame) + Send + 'static,
+    W: Fn(String) + Send + 'static,
     E: FnOnce(anyhow::Error) + Send + 'static,
 {
     let stop = Arc::new(AtomicBool::new(false));
@@ -156,9 +181,43 @@ where
     let handle = std::thread::Builder::new()
         .name("camera-capture".into())
         .spawn(move || {
-            if let Err(e) = capture_loop(device_id, width, height, fps, &stop2, &mut on_frame) {
-                if !stop2.load(Ordering::SeqCst) {
-                    on_error(e);
+            // The last camera that opened, to go back to if a newly chosen one will not.
+            let mut good: Option<Option<String>> = None;
+            loop {
+                let (device_id, generation) = device.get();
+                let mut opened = false;
+                let switched = || device.generation() != generation;
+                let result = capture_loop(
+                    device_id.clone(),
+                    width,
+                    height,
+                    fps,
+                    &stop2,
+                    &switched,
+                    &mut opened,
+                    &mut on_frame,
+                    &on_warn,
+                );
+                if opened {
+                    good = Some(device_id.clone());
+                }
+                match result {
+                    Ok(true) => continue, // another camera was chosen
+                    Ok(false) => return,
+                    Err(e) => {
+                        if stop2.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        if let Some(prev) = good.clone().filter(|g| !opened && *g != device_id) {
+                            on_warn(format!(
+                                "Could not open that camera ({e:#}); went back to the previous one."
+                            ));
+                            device.revert(generation, prev);
+                            continue;
+                        }
+                        on_error(e);
+                        return;
+                    }
                 }
             }
         })
@@ -169,21 +228,26 @@ where
     }
 }
 
+/// Runs until stopped (`Ok(false)`) or until another camera is chosen (`Ok(true)`).
+#[allow(clippy::too_many_arguments)]
 fn capture_loop(
     device_id: Option<String>,
     width: u32,
     height: u32,
     fps: u32,
     stop: &AtomicBool,
+    switched: &dyn Fn() -> bool,
+    opened: &mut bool,
     on_frame: &mut dyn FnMut(&Frame),
-) -> Result<()> {
+    on_warn: &dyn Fn(String),
+) -> Result<bool> {
     let _g = MfGuard::new()?;
     let activates = enum_activates()?;
     if activates.is_empty() {
         bail!("No camera found on this PC.");
     }
     let activate = match &device_id {
-        None => &activates[0],
+        None => &activates[0], // the most webcam-like one
         Some(id) => activates
             .iter()
             .find(|a| &alloc_string(a, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK) == id)
@@ -200,15 +264,29 @@ fn capture_loop(
         let reader = MFCreateSourceReaderFromMediaSource(&source, &rattrs)?;
 
         let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
-        let mt = MFCreateMediaType()?;
-        mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-        mt.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
-        mt.SetUINT64(&MF_MT_FRAME_SIZE, pack(width, height))?;
-        mt.SetUINT64(&MF_MT_FRAME_RATE, pack(fps, 1))?;
-        reader
-            .SetCurrentMediaType(stream, None, &mt)
-            .with_context(|| format!("The camera does not support {width}x{height} at {fps} fps"))?;
+        let set_size = |w: u32, h: u32| -> windows::core::Result<()> {
+            let mt = MFCreateMediaType()?;
+            mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+            mt.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
+            mt.SetUINT64(&MF_MT_FRAME_SIZE, pack(w, h))?;
+            mt.SetUINT64(&MF_MT_FRAME_RATE, pack(fps, 1))?;
+            reader.SetCurrentMediaType(stream, None, &mt)
+        };
+        // The size asked for, else 720p, which practically every webcam offers.
+        if set_size(width, height).is_err() {
+            const FALLBACK: (u32, u32) = (1280, 720);
+            if (width, height) == FALLBACK {
+                bail!("The camera does not support {width}x{height} at {fps} fps");
+            }
+            set_size(FALLBACK.0, FALLBACK.1)
+                .with_context(|| format!("The camera does not support {width}x{height} or 1280x720 at {fps} fps"))?;
+            on_warn(format!(
+                "This camera cannot film {width}x{height} at {fps} fps; sending {}x{} instead.",
+                FALLBACK.0, FALLBACK.1
+            ));
+        }
         let actual = reader.GetCurrentMediaType(stream)?;
+        *opened = true;
         let (w, h) = unpack(actual.GetUINT64(&MF_MT_FRAME_SIZE)?);
         let expected = (w * h * 3 / 2) as usize;
         // What colour format does the camera really deliver? Wrong assumptions here show up as tints.
@@ -227,6 +305,10 @@ fn capture_loop(
 
         let mut buf: Vec<u8> = Vec::new();
         while !stop.load(Ordering::SeqCst) {
+            if switched() {
+                let _ = source.Shutdown();
+                return Ok(true);
+            }
             let mut flags = 0u32;
             let mut ts = 0i64;
             let mut sample: Option<IMFSample> = None;
@@ -260,5 +342,20 @@ fn capture_loop(
         }
         let _ = source.Shutdown();
     }
-    Ok(())
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webcams_come_before_capture_cards_and_virtual_cameras() {
+        assert_eq!(rank("Logitech StreamCam"), 0);
+        assert_eq!(rank("Integrated Camera"), 0);
+        assert_eq!(rank("Game Capture HD60 Pro"), 1);
+        assert_eq!(rank("OBS Virtual Camera"), 1);
+        assert!(is_own_camera("Crosswire Camera"));
+        assert!(!is_own_camera("Logitech StreamCam"));
+    }
 }

@@ -340,6 +340,7 @@ mod tests {
                     version: 3,
                     name: "pc".into(),
                     streams: vec![],
+                    features: vec![],
                 })
                 .await
                 .unwrap();

@@ -1,20 +1,26 @@
 // Crosswire desktop UI: plain JS on top of Tauri's global API.
 //
-// Commands:  list_devices{flow:"output"|"input"}, list_cameras, virtual_camera_installed, firewall_status, fix_firewall, device_name,
+// Commands:  list_devices{flow:"output"|"input"}, list_cameras, list_audio_apps, virtual_camera_installed, virtual_machine,
+//            firewall_status, fix_firewall, device_name, cable_setup_available, install_cable,
 //            start_listen{streams,pin?}, start_phone{streams,code?}, start_connect{streams,addr,pin}, stop_session,
-//            set_muted{kind,muted}, preview_ack, start_discovery,
+//            set_muted{kind,muted}, set_device{kind,deviceId}, set_volume{kind,percent}, set_latency_mode{smooth},
+//            set_mic_processing{denoise,autoLevel}, start_mic_test{deviceId}, stop_mic_test, preview_ack, start_discovery,
+//            set_mini{wanted,always}, show_main,
 //            set_close_to_tray{on}, set_tray_status{text}, launched_in_background, get_launch_at_login, set_launch_at_login{on}
-//            streams = [{kind:"system_audio"|"microphone"|"camera", role:"send"|"play", deviceId|null}]
+//            streams = [{kind:"system_audio"|"microphone"|"camera", role:"send"|"play", deviceId|null, quality?}]
 // Events:    session-event  (listening{port,pin,addrs} | phone_listening{port,code,addrs,url,qr_svg} | connecting | reconnecting{attempt}
-//                            | negotiating{peer,streams} | streaming{peer} | stats{kind,role,level,kbps,packets,lost,buffer_ms,underruns,overruns,fps,width,height}
+//                            | negotiating{peer,streams} | streaming{peer}
+//                            | stats{kind,role,level,kbps,packets,lost,buffer_ms,underruns,overruns,fps,width,height,delay_ms,delay,encoder}
 //                            | preview{kind,jpeg_base64} | warning{message} | error{message} | stopped{reason})
 //            discovery-event (found{id,name,addrs,port,streams:[{kind,role}]} | lost{id})
+//            mic-level (0..1) | mic-test-problem (message)   while the microphone test runs
+//            mini-action      ({action: hello|mute|stop|open|dismiss, kind?}) from the mini window, which gets mini-state
 //            tray-stop        (the user chose "Stop streaming" in the tray menu)
 
 'use strict';
 
 const { invoke } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
+const { listen, emitTo } = window.__TAURI__.event;
 
 const $ = (id) => document.getElementById(id);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -39,24 +45,45 @@ const settings = {
   keepCode: false, code: null,
   startup: 'none',
   closeToTray: true,
-  recent: null,        // { addr, pin, name }
+  recent: null,        // before saved PCs: { addr, pin, name } of the last PC (carried over into `saved`)
+  saved: [],           // [{ id, name, peer, addr, pin, modes, chosen, last }] newest first
+  startupId: null,     // the saved PC to connect to at start-up
+  mini: 'hidden',      // mini window: 'hidden' (when the main window is out of sight) | 'always' | 'never'
+  latency: 'low',      // 'low' | 'smooth'
+  denoise: false, autoLevel: false,
+  volume: { system_audio: 100, microphone: 100 },
+  quality: '720p',
 };
 
+/** Returns true when nothing was saved before (the first start of Crosswire on this PC). */
 function loadSettings() {
   try {
     const st = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
-    if (st) { Object.assign(settings, st); return; }
+    if (st) { Object.assign(settings, st); migrateRecent(); return false; }
     // First start after a rename: take over the setup saved under an earlier name of the app.
     for (const oldKey of ['patchbay-settings-v2', 'mpc-streamer-settings-v1']) {
       const old = JSON.parse(localStorage.getItem(oldKey) || 'null');
       if (!old) continue;
       if (old.modes) Object.assign(settings.modes, old.modes);
       Object.assign(settings, Object.fromEntries(Object.entries(old).filter(([k]) => k in settings && k !== 'modes')));
+      migrateRecent();
       saveSettings();
-      return;
+      return false;
     }
   } catch { /* corrupt: start fresh */ }
+  return true;
 }
+// The single "last connected" PC of earlier versions becomes the first saved PC.
+function migrateRecent() {
+  if (!Array.isArray(settings.saved)) settings.saved = [];
+  const r = settings.recent;
+  if (r && !settings.saved.length) {
+    settings.saved.push({ id: newId(), name: r.name, peer: r.name, addr: r.addr, pin: r.pin, modes: { ...settings.modes }, chosen: {}, last: Date.now() });
+    if (settings.startup === 'connect') settings.startupId = settings.saved[0].id;
+  }
+  settings.recent = null;
+}
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 function saveSettings() {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* not important */ }
 }
@@ -130,7 +157,12 @@ $$('#themeSeg button').forEach((b) => (b.onclick = () => { settings.theme = b.da
 // ---------------------------------------------------------------------------------------------
 
 const devices = { output: [], input: [], camera: [] };
+let audioApps = [];      // apps playing sound, for "Just one app" (sent sound)
 let vcamInstalled = null;
+// The installer ships VB-Audio's VB-CABLE package; the app can start its setup (not in a development build).
+let cableSetup = false;
+const CABLE_BTN = '<button class="btn small hint-btn" data-install-cable>Install VB-CABLE</button>';
+const APP_PREFIX = 'app:';
 
 const modeOf = (kind) => settings.modes[kind];
 // Microphone capture reads an input device; a sent webcam reads a camera; a received webcam has no
@@ -146,6 +178,7 @@ function currentStreams() {
     kind: k,
     role: modeOf(k),
     deviceId: routes[k].querySelector('.device').value || null,
+    ...(k === 'camera' && modeOf(k) === 'send' ? { quality: settings.quality } : {}),
   }));
 }
 
@@ -169,15 +202,19 @@ function deviceLabel(kind, mode) {
 }
 
 function hintFor(kind, mode) {
-  if (kind === 'system_audio' && mode === 'send') return { text: 'Everything this PC plays on that output is sent. Pick the device your apps play to.' };
+  if (kind === 'system_audio' && mode === 'send') {
+    if (routes.system_audio.querySelector('.device').value.startsWith(APP_PREFIX)) return { text: "Sends only this app's sound; everything else stays on this PC. While it is closed, silence is sent." };
+    return { text: 'Sends everything played on that output: pick the one your apps use, or just one app.' };
+  }
   if (kind === 'microphone' && mode === 'play') {
     const cable = cableDevice();
-    if (cable) return { html: 'Apps on this PC can use it as a microphone: choose <strong>CABLE Output</strong> as their mic.' };
-    return { html: 'To use it as a microphone in apps, install the free <strong>VB-Cable</strong> (vb-audio.com/Cable), then play into <strong>CABLE Input</strong>.', warn: true };
+    if (cable) return { html: 'In apps, choose <strong>CABLE Output</strong> as the microphone.' };
+    if (cableSetup) return { html: 'To use it as a microphone in apps, add the free virtual cable <strong>VB-CABLE</strong> by VB-Audio, then play into <strong>CABLE Input</strong>.' + CABLE_BTN, warn: true };
+    return { html: 'To use it as a microphone in apps, install the free <strong>VB-CABLE</strong> (vb-cable.com), then play into <strong>CABLE Input</strong>.', warn: true };
   }
   if (kind === 'camera' && mode === 'play') {
     if (vcamInstalled === false) return { html: 'Shown in this window. Reinstall Crosswire with its installer to also get the <strong>Crosswire Camera</strong> for Teams, Zoom and browsers.', warn: true };
-    return { html: 'Shown here, and as the camera <strong>Crosswire Camera</strong> in Teams, Zoom, browsers and the Camera app.' };
+    return { html: 'Pick <strong>Crosswire Camera</strong> in Teams, Zoom or a browser.' };
   }
   return null;
 }
@@ -196,32 +233,65 @@ function renderRoute(kind) {
   r.querySelector('.deviceLabel').textContent = deviceLabel(kind, mode);
   const sel = r.querySelector('.device');
   sel.closest('.select').hidden = flow === 'none';
-  sel.disabled = session.active;
   const list = flow === 'none' ? [] : devices[flow];
-  const signature = JSON.stringify([flow, list.map((d) => [d.id, d.name, d.is_default])]);
+  // Sent sound can also come from one app (a bonus next to the whole output, which stays the default).
+  const withApps = kind === 'system_audio' && mode === 'send';
+  const key = `${kind}:${flow}`;
+  const apps = withApps ? [...audioApps] : [];
+  const wantedApp = settings.chosen[key];
+  if (withApps && wantedApp?.startsWith(APP_PREFIX) && !apps.some((a) => a.id === wantedApp)) {
+    apps.push({ id: wantedApp, name: wantedApp.slice(APP_PREFIX.length).replace(/\.exe$/i, ''), active: false, closed: true });
+  }
+  const signature = JSON.stringify([flow, list.map((d) => [d.id, d.name, d.is_default]), apps.map((a) => [a.id, a.name, a.closed])]);
   if (sel.dataset.sig !== signature) { // unchanged: leave an open dropdown alone
     sel.dataset.sig = signature;
-    const key = `${kind}:${flow}`;
     const previous = settings.chosen[key] ?? sel.value;
     sel.innerHTML = '';
-    const def = document.createElement('option');
-    def.value = '';
-    def.textContent = flow === 'input' ? 'Default microphone' : flow === 'camera' ? 'First camera' : 'Default output';
-    sel.append(def);
+    // Audio can follow the Windows default; a camera is always a named one (the list puts webcams first).
+    if (flow !== 'camera') {
+      const def = document.createElement('option');
+      def.value = '';
+      def.textContent = flow === 'input' ? 'Default microphone' : 'Default output';
+      sel.append(def);
+    }
     for (const d of list) {
       const o = document.createElement('option');
       o.value = d.id;
       o.textContent = d.name + (d.is_default ? ' (default)' : '');
       sel.append(o);
     }
-    if ([...sel.options].some((o) => o.value === previous)) sel.value = previous;
-    else if (kind === 'microphone' && mode === 'play' && cableDevice()) sel.value = cableDevice().id; // the virtual cable is where a received mic belongs
+    if (apps.length) {
+      const g = document.createElement('optgroup');
+      g.label = 'Just one app';
+      for (const a of apps) {
+        const o = document.createElement('option');
+        o.value = a.id;
+        o.textContent = a.name + (a.closed ? ' (not running)' : '');
+        g.append(o);
+      }
+      sel.append(g);
+    }
+    // A received microphone belongs in the virtual cable, unless a device was chosen for it before.
+    if (kind === 'microphone' && mode === 'play' && settings.chosen[key] === undefined && cableDevice()) sel.value = cableDevice().id;
+    else if ([...sel.options].some((o) => o.value === previous)) sel.value = previous;
   }
   const hint = hintFor(kind, mode);
   const h = r.querySelector('.hint');
   h.className = 'hint' + (hint?.warn ? ' warn' : '');
   if (hint?.html) h.innerHTML = hint.html; else h.textContent = hint?.text || '';
   r.querySelector('.route-sub').textContent = subtitle(kind, mode);
+  // Extras: microphone tools and webcam quality only where we send; the volume only where we play.
+  if (kind === 'microphone') {
+    $('micTools').hidden = mode !== 'send';
+    $('micTestBtn').disabled = session.active;
+    if (mode !== 'send' || session.active) stopMicTest();
+  }
+  if (kind === 'camera') {
+    r.querySelector('.quality-row').hidden = mode !== 'send';
+    $('quality').disabled = session.active;
+  }
+  const vol = r.querySelector('.volume');
+  if (vol) vol.hidden = mode !== 'play';
 }
 
 function renderRoutes() {
@@ -232,7 +302,7 @@ function renderRoutes() {
   $$('.scene').forEach((b) => { b.classList.toggle('on', b.dataset.scene === scene); b.disabled = session.active; });
   $('routesHint').textContent = session.active
     ? 'Levels for each stream. You can mute one without stopping.'
-    : 'Pick a preset, or set each stream yourself.';
+    : 'Set each stream yourself, or pick a set-up above.';
   // Missing hardware.
   const missing = new Set();
   for (const k of KINDS) {
@@ -240,10 +310,11 @@ function renderRoutes() {
     const f = flowOf(k, m);
     if (m === 'off' || f === 'none' || devices[f].length) continue;
     missing.add(f === 'camera' ? 'No camera found for the webcam.' : f === 'input' ? 'No microphone found.'
-      : 'No audio output found. Install a virtual audio device such as VB-Cable (vb-audio.com/Cable) and make it the default output in Windows; this updates by itself.');
+      : cableSetup ? 'No audio output found. Install the virtual cable VB-CABLE by VB-Audio to get one; this updates by itself.'
+      : 'No audio output found. Install a virtual audio device such as VB-CABLE (vb-cable.com) and make it the default output in Windows; this updates by itself.');
   }
   $('noDevice').hidden = missing.size === 0;
-  $('noDevice').textContent = [...missing].join(' ');
+  $('noDevice').innerHTML = esc([...missing].join(' ')) + (cableSetup && [...missing].some((m) => m.includes('VB-CABLE')) ? CABLE_BTN : '');
 }
 
 function rememberChoice(kind) {
@@ -269,9 +340,64 @@ for (const k of KINDS) {
     saveSettings();
     renderRoutes();
   }));
-  routes[k].querySelector('.device').onchange = () => { rememberChoice(k); renderRoute(k); };
+  routes[k].querySelector('.device').onchange = (e) => {
+    rememberChoice(k);
+    renderRoute(k);
+    // While streaming the stream moves to the new device straight away, without reconnecting.
+    if (session.active) {
+      invoke('set_device', { kind: k, deviceId: e.target.value || null })
+        .then(() => log(`Now using ${e.target.selectedOptions[0]?.textContent.replace(/ \(default\)$/, '') || 'the default device'} for the ${LABEL[k]}.`, 'info'))
+        .catch((err) => log(`Could not change the device: ${err}`, 'warn'));
+    }
+  };
   routes[k].querySelector('.mute-btn').onclick = () => toggleMute(k);
+  const vol = routes[k].querySelector('.volume');
+  if (vol) {
+    vol.value = settings.volume[k] ?? 100;
+    vol.oninput = () => {
+      settings.volume[k] = Number(vol.value);
+      vol.title = `Volume here: ${vol.value} %`;
+      invoke('set_volume', { kind: k, percent: Number(vol.value) }).catch(() => {});
+    };
+    vol.onchange = saveSettings;
+    vol.title = `Volume here: ${vol.value} %`;
+  }
 }
+$('quality').onchange = (e) => { settings.quality = e.target.value; saveSettings(); };
+
+// Microphone: noise reduction, even volume, and a test that shows the level without connecting.
+function applyMicProcessing() {
+  invoke('set_mic_processing', { denoise: settings.denoise, autoLevel: settings.autoLevel }).catch(() => {});
+}
+$('denoise').onchange = (e) => { settings.denoise = e.target.checked; saveSettings(); applyMicProcessing(); };
+$('autoLevel').onchange = (e) => { settings.autoLevel = e.target.checked; saveSettings(); applyMicProcessing(); };
+let micTesting = false;
+function stopMicTest() {
+  if (!micTesting) return;
+  micTesting = false;
+  invoke('stop_mic_test').catch(() => {});
+  $('micTest').hidden = true;
+  $('micTestBtn').innerHTML = `${icon('mic')}Test`;
+  $('micTestBtn').setAttribute('aria-pressed', 'false');
+}
+async function startMicTest() {
+  try {
+    await invoke('start_mic_test', { deviceId: routes.microphone.querySelector('.device').value || null });
+    micTesting = true;
+    $('micTest').hidden = false;
+    $('micTest').querySelector('.meter').style.setProperty('--level', '0%');
+    $('micTestBtn').innerHTML = `${icon('x')}Stop test`;
+    $('micTestBtn').setAttribute('aria-pressed', 'true');
+  } catch (e) { log('Could not test the microphone: ' + e, 'warn'); }
+}
+$('micTestBtn').onclick = () => (micTesting ? stopMicTest() : startMicTest());
+listen('mic-level', ({ payload }) => {
+  if (micTesting) $('micTest').querySelector('.meter').style.setProperty('--level', Math.min(100, Math.round(Math.sqrt(payload) * 100)) + '%');
+});
+listen('mic-test-problem', ({ payload }) => { log(payload, 'warn'); stopMicTest(); });
+routes.microphone.querySelector('.device').addEventListener('change', () => {
+  if (micTesting && !session.active) { stopMicTest(); startMicTest(); } // test the newly picked microphone
+});
 
 $$('.scene').forEach((b) => (b.onclick = () => {
   const s = b.dataset.scene;
@@ -284,12 +410,14 @@ $$('.scene').forEach((b) => (b.onclick = () => {
 
 async function loadDevices() {
   try {
-    const [output, input, cameras] = await Promise.all([
+    const [output, input, cameras, apps] = await Promise.all([
       invoke('list_devices', { flow: 'output' }),
       invoke('list_devices', { flow: 'input' }),
       invoke('list_cameras'),
+      invoke('list_audio_apps').catch(() => []),
     ]);
     Object.assign(devices, { output, input, camera: cameras });
+    audioApps = apps;
     renderRoutes();
   } catch (e) {
     log('Could not list devices: ' + e, 'error');
@@ -332,10 +460,10 @@ function renderPeers() {
     const addr = `${p.addrs[0] ?? ''}:${p.port}`;
     const b = document.createElement('button');
     b.className = 'peer' + (current === addr ? ' on' : '');
-    const last = settings.recent && settings.recent.name === p.name;
+    const known = settings.saved.find((x) => x.peer === p.name);
     b.innerHTML = `<span class="peer-avatar"><img src="art/dev-pc.svg" alt=""></span>
       <span class="peer-text"><strong>${esc(p.name)}</strong><small>${esc(describeStreams(p.streams) || p.addrs.join(', '))}</small></span>
-      ${last ? '<span class="peer-tag">Last used</span>' : ''}`;
+      ${known ? '<span class="peer-tag">Saved</span>' : ''}`;
     b.onclick = () => {
       $('addr').value = addr;
       settings.addr = addr;
@@ -348,7 +476,7 @@ function renderPeers() {
         };
         setModes(mode('system_audio'), mode('microphone'), mode('camera'));
       }
-      if (last && settings.recent.pin) $('pin').value = settings.recent.pin;
+      if (known?.pin) $('pin').value = known.pin;
       renderPeers();
       $('pin').focus();
     };
@@ -356,12 +484,106 @@ function renderPeers() {
   }
 }
 
-function renderRecent() {
-  const r = settings.recent;
-  $('recent').hidden = !r;
-  if (!r) return;
-  $('recentName').textContent = r.name;
-  $('recentAddr').textContent = r.addr;
+// Saved PCs: every PC this one connected to, with the set-up used, to connect again in one click.
+const SAVED_MAX = 8;
+let editingSaved = null; // id of the saved PC whose edit row is open
+function describeModes(modes) {
+  const sig = KINDS.map((k) => modes?.[k] ?? 'off').join(',');
+  if (sig === 'play,send,send') return 'lends my devices';
+  if (sig === 'send,play,play') return 'borrows its devices';
+  return KINDS.filter((k) => modes?.[k] && modes[k] !== 'off').map((k) => `${modes[k] === 'send' ? 'sends' : 'gets'} ${LABEL[k]}`).join(' · ') || 'no streams';
+}
+/** Where a saved PC is now: the address it is found at on the network, else the one it last had. */
+function savedAddr(pc) {
+  for (const p of peers.values()) if (p.name === pc.peer && p.addrs.length) return `${p.addrs[0]}:${p.port}`;
+  return pc.addr;
+}
+function renderSaved() {
+  const list = $('savedList');
+  $('saved').hidden = !settings.saved.length;
+  list.innerHTML = '';
+  for (const pc of settings.saved) {
+    const row = document.createElement('div');
+    row.className = 'saved-row' + (editingSaved === pc.id ? ' editing' : '');
+    const online = [...peers.values()].some((p) => p.name === pc.peer);
+    row.innerHTML = `<div class="saved-main">
+        <span class="peer-avatar"><img src="art/dev-pc.svg" alt=""></span>
+        <span class="peer-text"><strong>${esc(pc.name)}</strong><small>${esc(savedAddr(pc))} · ${esc(describeModes(pc.modes))}</small></span>
+        ${online ? '<span class="dot" title="On this network now"></span>' : ''}
+        <button class="icon-btn edit" title="Rename or remove" aria-label="Edit ${esc(pc.name)}" aria-expanded="${editingSaved === pc.id}">${icon('pencil')}</button>
+        <button class="btn primary small go">Connect</button>
+      </div>`;
+    row.querySelector('.go').onclick = () => connectSaved(pc);
+    row.querySelector('.edit').onclick = () => { editingSaved = editingSaved === pc.id ? null : pc.id; renderSaved(); };
+    if (editingSaved === pc.id) {
+      const ed = document.createElement('div');
+      ed.className = 'saved-edit';
+      ed.innerHTML = `<label class="field"><span>Name</span><input type="text" class="name" maxlength="40" spellcheck="false"></label>
+        <label class="check"><input type="checkbox" class="auto"><span>Connect when Crosswire starts</span></label>
+        <div class="saved-edit-actions"><button class="btn ghost small remove">${icon('x')}Remove</button><button class="btn small done">Done</button></div>`;
+      const name = ed.querySelector('.name');
+      name.value = pc.name;
+      name.oninput = () => { pc.name = name.value.trim() || pc.peer; saveSettings(); row.querySelector('strong').textContent = pc.name; renderStartupPeers(); };
+      name.onkeydown = (e) => { if (e.key === 'Enter') ed.querySelector('.done').click(); };
+      const auto = ed.querySelector('.auto');
+      auto.checked = settings.startup === 'connect' && settings.startupId === pc.id;
+      auto.onchange = () => {
+        if (auto.checked) Object.assign(settings, { startup: 'connect', startupId: pc.id });
+        else if (settings.startupId === pc.id) Object.assign(settings, { startup: 'none', startupId: null });
+        saveSettings();
+        $('startupAction').value = settings.startup;
+        renderStartupPeers();
+        renderStartupNote();
+      };
+      ed.querySelector('.remove').onclick = () => {
+        settings.saved = settings.saved.filter((x) => x !== pc);
+        if (settings.startupId === pc.id) Object.assign(settings, { startupId: settings.saved[0]?.id ?? null });
+        if (!settings.saved.length && settings.startup === 'connect') settings.startup = 'none';
+        editingSaved = null;
+        saveSettings();
+        $('startupAction').value = settings.startup;
+        renderSaved(); renderPeers(); renderStartupPeers(); renderStartupNote();
+      };
+      ed.querySelector('.done').onclick = () => { editingSaved = null; renderSaved(); };
+      row.append(ed);
+      requestAnimationFrame(() => name.focus());
+    }
+    list.append(row);
+  }
+}
+/** Connect to a saved PC with the set-up and devices used last time. */
+function connectSaved(pc) {
+  if (session.active) return;
+  if (pc.modes) setModes(pc.modes.system_audio ?? 'off', pc.modes.microphone ?? 'off', pc.modes.camera ?? 'off');
+  if (pc.chosen) {
+    Object.assign(settings.chosen, pc.chosen);
+    KINDS.forEach((k) => { routes[k].querySelector('.device').dataset.sig = ''; });
+    renderRoutes();
+  }
+  const addr = savedAddr(pc);
+  $('addr').value = addr;
+  $('pin').value = pc.pin || '';
+  startConnect(addr, pc.pin || '');
+}
+/** After connecting to a PC: remember it (or update it) with this set-up. */
+function rememberPeer(peer) {
+  KINDS.forEach(rememberChoice);
+  const chosen = {};
+  for (const k of KINDS) {
+    const m = modeOf(k);
+    const key = `${k}:${flowOf(k, m)}`;
+    if (m !== 'off' && key in settings.chosen) chosen[key] = settings.chosen[key];
+  }
+  let pc = settings.saved.find((x) => x.peer === peer) || settings.saved.find((x) => x.addr === session.addr);
+  if (!pc) { pc = { id: newId(), name: peer }; settings.saved.unshift(pc); }
+  if (pc.name === pc.peer) pc.name = peer; // follow a renamed PC unless the user named it here
+  Object.assign(pc, { peer, addr: session.addr, pin: session.pin, modes: { ...settings.modes }, chosen, last: Date.now() });
+  settings.saved.sort((a, b) => (b.last || 0) - (a.last || 0));
+  settings.saved = settings.saved.slice(0, SAVED_MAX);
+  if (settings.startup === 'connect' && !settings.saved.some((x) => x.id === settings.startupId)) settings.startupId = pc.id;
+  saveSettings();
+  renderStartupPeers();
+  renderStartupNote();
 }
 
 $('addr').addEventListener('input', () => { settings.addr = $('addr').value.trim(); saveSettings(); renderPeers(); });
@@ -389,6 +611,7 @@ function setPill(tone, text) {
   p.dataset.tone = tone;
   $('pillText').textContent = text;
   invoke('set_tray_status', { text }).catch(() => {});
+  pushMini();
 }
 
 function setState(text, cls = '', detail = '') {
@@ -417,6 +640,8 @@ function begin(kind) {
   setState('Starting...');
   setPill('wait', 'Starting');
   renderRoutes();
+  Object.assign(mini, { manual: false, dismissed: false });
+  updateMini();
 }
 
 function end() {
@@ -428,8 +653,9 @@ function end() {
   for (const k of KINDS) routes[k].querySelector('.route-live').hidden = true;
   clearPreview();
   renderRoutes();
-  renderRecent();
+  renderSaved();
   renderPeers();
+  updateMini();
 }
 
 function goLive(peer) {
@@ -441,11 +667,9 @@ function goLive(peer) {
   $('liveGrid').hidden = false;
   setState('Streaming', 'ok', 'Connected to ' + peer);
   setPill('live', 'Live with ' + peer);
-  if (session.kind === 'connect') {
-    settings.recent = { addr: session.addr, pin: session.pin, name: peer };
-    saveSettings();
-  }
+  if (session.kind === 'connect') rememberPeer(peer);
   renderRoutes();
+  pushMini();
 }
 
 function backToWaiting() {
@@ -510,12 +734,6 @@ async function startConnect(addr, pin) {
 $('listenBtn').onclick = startListen;
 $('phoneBtn').onclick = startPhone;
 $('connectBtn').onclick = () => startConnect($('addr').value.trim(), $('pin').value.trim());
-$('recentBtn').onclick = () => {
-  const r = settings.recent;
-  $('addr').value = r.addr;
-  $('pin').value = r.pin;
-  startConnect(r.addr, r.pin);
-};
 $('stopBtn').onclick = () => invoke('stop_session');
 $('copyPinBtn').onclick = async () => {
   try {
@@ -538,6 +756,7 @@ function setMuteButton(kind, muted) {
   b.title = muted ? 'Unmute' : names[0];
   b.innerHTML = icon(muted ? names[2] : names[1]);
   routes[kind].classList.toggle('muted', muted);
+  pushMini();
 }
 async function toggleMute(kind) {
   const muted = !session.muted[kind];
@@ -550,7 +769,36 @@ async function toggleMute(kind) {
 
 // Live stats per route
 function fmt(n, d = 0) { return Number(n).toFixed(d); }
-function chip(text, bad = false) { return `<span class="chip${bad ? ' bad' : ''}">${esc(text)}</span>`; }
+function chip(text, bad = false, title = '') { return `<span class="chip${bad ? ' bad' : ''}"${title ? ` title="${esc(title)}"` : ''}>${esc(text)}</span>`; }
+
+// End-to-end delay: from the sound or picture on one side to the speaker or screen on the other.
+const WHERE = { system_audio: 'Sound', microphone: 'Microphone', camera: 'Webcam' };
+function delayText(s) { return `${fmt(s.delay_ms)}${s.delay?.partial ? '+' : ''} ms`; }
+function delayTitle(s) {
+  const d = s.delay || {};
+  const part = (label, v) => (v == null ? null : `${label} ${fmt(v)} ms`);
+  const parts = s.role === 'play'
+    ? [part('other side (capture and encoding)', d.sender_ms), part('network', d.network_ms),
+       part(s.kind === 'camera' ? 'decoding and display' : 'buffer', d.buffer_ms), part('output device', d.output_ms)]
+    : [part('this PC (capture and encoding)', d.sender_ms), part('network', d.network_ms)];
+  let t = `${WHERE[s.kind]} ${s.role === 'play' ? 'to this PC' : 'to the other side'}: ${delayText(s)}`;
+  const known = parts.filter(Boolean);
+  if (known.length) t += ` (${known.join(', ')})`;
+  if (s.role === 'send') t += '. Measured by the other side.';
+  if (d.partial) t += '. The other side does not report every part, so the real delay is a little higher.';
+  return t;
+}
+function renderDelayTile() {
+  const all = Object.values(session.totals).filter((x) => x.delay_ms != null);
+  const tile = $('liveDelayStat');
+  if (!all.length) { $('liveDelay').textContent = '-'; tile.title = 'Shown once the other side reports its part (older versions and the phone do not).'; return; }
+  // The sound is what people notice: show it, the webcam only when no sound flows.
+  const audio = all.filter((x) => x.kind !== 'camera');
+  const shown = (audio.length ? audio : all).reduce((a, b) => (b.delay_ms > a.delay_ms ? b : a));
+  $('liveDelay').textContent = delayText(shown);
+  $('liveDelay').className = shown.delay_ms > 250 ? 'bad' : 'good';
+  tile.title = all.map(delayTitle).join('\n');
+}
 
 function renderStats(s) {
   const r = routes[s.kind];
@@ -567,12 +815,16 @@ function renderStats(s) {
   let chips = '';
   if (s.kind === 'camera') {
     chips += chip(`${s.width}×${s.height}`) + chip(`${fmt(s.fps)} fps`) + chip(`${fmt(s.kbps)} kbps`);
-    if (s.role === 'play') chips += chip(`${fmt(s.buffer_ms)} ms delay`, s.buffer_ms > 300);
+    if (s.encoder) chips += chip(s.encoder === 'graphics card' ? 'GPU' : 'CPU', false, `Encoded by the ${s.encoder === 'graphics card' ? 'graphics card' : 'processor (no graphics card encoder was found)'}`);
+    if (s.delay_ms != null) chips += chip(`${delayText(s)} delay`, s.delay_ms > 300, delayTitle(s));
+    else if (s.role === 'play') chips += chip(`${fmt(s.buffer_ms)} ms delay`, s.buffer_ms > 300);
     $('videoBadge').textContent = s.role === 'play' ? `${s.width}×${s.height} · ${fmt(s.fps)} fps` : '';
   } else {
     r.querySelector('.meter').style.setProperty('--level', (session.muted[s.kind] ? 0 : Math.min(100, Math.round(Math.sqrt(s.level) * 100))) + '%');
     chips += chip(`${fmt(s.kbps)} kbps`);
-    if (s.role === 'play') chips += chip(`${fmt(s.buffer_ms)} ms buffer`, s.buffer_ms > 200) + (s.lost ? chip(`${s.lost} lost`, newLost > 2) : '');
+    if (s.delay_ms != null) chips += chip(`${delayText(s)} delay`, s.delay_ms > 250, delayTitle(s));
+    else if (s.role === 'play') chips += chip(`${fmt(s.buffer_ms)} ms buffer`, s.buffer_ms > 200);
+    if (s.role === 'play' && s.lost) chips += chip(`${s.lost} lost`, newLost > 2);
   }
   r.querySelector('.chips').innerHTML = chips;
   renderRoute(s.kind);
@@ -584,6 +836,8 @@ function renderStats(s) {
   const q = $('liveQuality');
   q.textContent = troubles === 0 ? 'Excellent' : troubles < 4 ? 'Good' : 'Unstable';
   q.className = troubles < 4 ? 'good' : 'bad';
+  renderDelayTile();
+  pushMini();
 }
 
 // Received video: decode off the main path and draw only the newest frame on the display's own clock.
@@ -698,6 +952,7 @@ listen('discovery-event', ({ payload: ev }) => {
   if (ev.type === 'found') peers.set(ev.id, ev);
   else peers.delete(ev.id);
   renderPeers();
+  if (!editingSaved) renderSaved();
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -725,15 +980,87 @@ $('newSecretsBtn').onclick = () => {
   showToast('A new PIN and code will be made the next time you start waiting.', 'ok', 4000);
 };
 
+function startupPc() { return settings.saved.find((x) => x.id === settings.startupId) || settings.saved[0] || null; }
+function renderStartupPeers() {
+  const sel = $('startupPeer');
+  $('startupPeerField').hidden = settings.startup !== 'connect' || settings.saved.length < 2;
+  sel.innerHTML = settings.saved.map((pc) => `<option value="${esc(pc.id)}">${esc(pc.name)}</option>`).join('');
+  const pc = startupPc();
+  if (pc) sel.value = pc.id;
+}
+$('startupPeer').onchange = (e) => { settings.startupId = e.target.value; saveSettings(); renderStartupNote(); };
 function renderStartupNote() {
   const n = $('startupNote');
-  if (settings.startup === 'connect' && !settings.recent) n.textContent = 'Connect to the other PC once; Crosswire then reconnects to it at start-up.';
-  else if (settings.startup === 'connect' && settings.recent) n.textContent = `Reconnects to ${settings.recent.name}. For this to keep working, turn on "Keep the same PIN" on ${settings.recent.name}.`;
+  const pc = startupPc();
+  if (settings.startup === 'connect' && !pc) n.textContent = 'Connect to the other PC once; it is then saved and Crosswire connects to it at start-up.';
+  else if (settings.startup === 'connect') n.textContent = `Connects to ${pc.name}. For this to keep working, turn on "Keep the same PIN" on ${pc.name}.`;
   else if (settings.startup === 'listen' && !settings.keepPin) n.textContent = 'Tip: turn on "Keep the same PIN" so the other PC can reconnect without you.';
   else if (settings.startup === 'phone' && !settings.keepCode) n.textContent = 'Tip: turn on "Keep the same phone code" so the phone can reconnect with one tap.';
   else n.textContent = '';
 }
-$('startupAction').onchange = (e) => { settings.startup = e.target.value; saveSettings(); renderStartupNote(); };
+$('startupAction').onchange = (e) => {
+  settings.startup = e.target.value;
+  if (settings.startup === 'connect' && !settings.startupId) settings.startupId = settings.saved[0]?.id ?? null;
+  saveSettings(); renderStartupPeers(); renderStartupNote();
+  if (editingSaved) renderSaved();
+};
+
+// Low delay or Smooth: how much a received stream keeps in reserve. Applies straight away.
+function applyLatency() {
+  $$('#latencySeg button').forEach((b) => {
+    b.classList.toggle('on', b.dataset.latency === settings.latency);
+    b.setAttribute('aria-checked', b.dataset.latency === settings.latency);
+  });
+  $('latencyNote').textContent = settings.latency === 'smooth'
+    ? 'Keeps more in reserve (sound at least 60 ms, video about 120 ms) so a busy network or Wi-Fi does not cause drop-outs. For what this PC receives.'
+    : 'Plays what this PC receives as soon as it can. Best on a cable or a quiet network; if the sound crackles, pick Smooth.';
+  invoke('set_latency_mode', { smooth: settings.latency === 'smooth' }).catch(() => {});
+}
+$$('#latencySeg button').forEach((b) => (b.onclick = () => { settings.latency = b.dataset.latency; saveSettings(); applyLatency(); }));
+
+// Mini window: a small always-on-top bar with the mute buttons and Stop, while a session runs. By default
+// it only appears when this window is minimised or in the tray; closing it hides it until the next session.
+const mini = { manual: false, dismissed: false };
+function updateMini() {
+  const wanted = session.active && !mini.dismissed && (settings.mini !== 'never' || mini.manual);
+  const always = settings.mini === 'always' || mini.manual;
+  invoke('set_mini', { wanted, always }).catch(() => {});
+  $('miniBtn').setAttribute('aria-pressed', String(wanted && always));
+  $('miniBtn').title = wanted && always ? 'Hide the mini window' : 'Show the mini window';
+  pushMini();
+}
+function pushMini() {
+  if (!emitTo) return;
+  emitTo('mini', 'mini-state', {
+    active: session.active,
+    live: session.phase === 'live',
+    status: $('pillText').textContent,
+    tone: $('pill').dataset.tone,
+    peer: session.peer,
+    phone: session.kind === 'phone',
+    since: session.since,
+    streams: KINDS.filter((k) => modeOf(k) !== 'off').map((k) => ({
+      kind: k,
+      role: modeOf(k),
+      muted: !!session.muted[k],
+      level: session.muted[k] ? 0 : (session.totals[k]?.level ?? 0),
+      canMute: !(k === 'camera' && modeOf(k) === 'play'),
+    })),
+  }).catch(() => {});
+}
+$('miniBtn').onclick = () => {
+  const showing = $('miniBtn').getAttribute('aria-pressed') === 'true';
+  if (showing) Object.assign(mini, { manual: false, dismissed: true });
+  else Object.assign(mini, { manual: true, dismissed: false });
+  updateMini();
+};
+$('miniMode').onchange = (e) => { settings.mini = e.target.value; saveSettings(); mini.manual = false; updateMini(); };
+listen('mini-action', ({ payload: a }) => {
+  if (a.action === 'hello') pushMini();
+  else if (a.action === 'mute' && session.active && KINDS.includes(a.kind)) toggleMute(a.kind);
+  else if (a.action === 'stop') invoke('stop_session');
+  else if (a.action === 'dismiss') { Object.assign(mini, { manual: false, dismissed: true }); updateMini(); }
+});
 $('closeToTray').onchange = (e) => { settings.closeToTray = e.target.checked; saveSettings(); invoke('set_close_to_tray', { on: settings.closeToTray }).catch(() => {}); };
 $('launchAtLogin').onchange = async (e) => {
   try { await invoke('set_launch_at_login', { on: e.target.checked }); }
@@ -747,7 +1074,11 @@ function setCheck(row, ok, text) {
 async function refreshChecks() {
   setCheck('vcamRow', vcamInstalled, vcamInstalled ? 'Installed: received video appears as "Crosswire Camera"' : 'Not installed: reinstall Crosswire with its installer');
   const cable = cableDevice();
-  setCheck('cableRow', !!cable, cable ? 'Found: a received microphone can be used by apps' : 'Not found: optional, from vb-audio.com/Cable');
+  setCheck('cableRow', !!cable, cable ? 'Found: a received microphone can be used by apps'
+    : cableSetup ? 'Not installed (optional). Donationware by VB-Audio, ' : 'Not found (optional): ');
+  // The web address shouldn't break at its hyphen.
+  if (!cable) $('cableInfo').insertAdjacentHTML('beforeend', '<span class="nowrap">www.vb-cable.com</span>');
+  $('cableFixBtn').hidden = !!cable || !cableSetup;
   try { $('launchAtLogin').checked = await invoke('get_launch_at_login'); } catch { /* ignore */ }
   refreshFirewall();
 }
@@ -770,28 +1101,153 @@ async function fixFirewall() {
 $('fixFirewallBtn').onclick = fixFirewall;
 $('fwFixBtn').onclick = fixFirewall;
 
+// VB-CABLE: VB-Audio's own setup installs it, so the person sees whose it is; we say so too, as VB-Audio asks.
+let cableBusy = false;
+async function installCable() {
+  if (cableBusy) return;
+  cableBusy = true;
+  $$('[data-install-cable]').forEach((b) => (b.disabled = true));
+  log("Opening VB-Audio's setup for VB-CABLE. VB-CABLE is donationware from www.vb-cable.com; all participations are welcome.", 'info', { toast: true });
+  try {
+    await invoke('install_cable');
+    // The new devices can take a moment to show up.
+    for (let i = 0; i < 6 && !cableDevice(); i++) {
+      await loadDevices();
+      if (!cableDevice()) await new Promise((r) => setTimeout(r, 1000));
+    }
+    if (cableDevice()) log('VB-CABLE is installed: apps can now use CABLE Output as their microphone.', 'ok', { toast: true });
+    else log("VB-CABLE doesn't show up yet. If its setup asked you to restart Windows, restart; otherwise try Install VB-CABLE again.", 'warn');
+  } catch (e) {
+    log(String(e), 'warn');
+  }
+  cableBusy = false;
+  $$('[data-install-cable]').forEach((b) => (b.disabled = false));
+  renderRoutes();
+  refreshChecks();
+}
+document.addEventListener('click', (e) => { if (e.target.closest('[data-install-cable]')) installCable(); });
+
+// ---------------------------------------------------------------------------------------------
+// Window size
+// ---------------------------------------------------------------------------------------------
+
+// The height the page needs so nothing scrolls, whichever set-up and pane is picked, with the pictures at full size.
+function naturalHeight() {
+  const root = document.documentElement;
+  root.classList.add('measuring');
+  const layout = $('layout');
+  const css = getComputedStyle(layout);
+  if (getComputedStyle(layout).gridTemplateColumns.split(' ').length < 2) { // one column: everything stacks
+    const h = layout.getBoundingClientRect().bottom + scrollY;
+    root.classList.remove('measuring');
+    return Math.ceil(h);
+  }
+  const panelsTop = $('connectPanel').getBoundingClientRect().top + scrollY;
+  // Right: each pane in turn (read synchronously, so nothing is painted).
+  let right = 0;
+  if (!$('connectView').hidden) {
+    for (const t in PANES) {
+      for (const u in PANES) $('tab-' + u).hidden = u !== t;
+      right = Math.max(right, $('connectPanel').offsetHeight);
+    }
+    for (const u in PANES) $('tab-' + u).hidden = u !== settings.tab;
+  } else right = $('connectPanel').offsetHeight;
+  // Left: the streams as each set-up shows them (their hints differ), on an off-screen copy.
+  const panel = $('routesPanel');
+  let left = panel.offsetHeight;
+  for (const set of [['play', 'send', 'send'], ['send', 'play', 'play']]) {
+    const c = panel.cloneNode(true);
+    c.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
+    c.removeAttribute('id');
+    c.style.cssText = `position:absolute; left:0; top:0; visibility:hidden; width:${panel.offsetWidth}px`;
+    KINDS.forEach((k, i) => {
+      const r = c.querySelector(`.route[data-kind="${k}"]`);
+      const hint = hintFor(k, set[i]);
+      const el = r.querySelector('.hint');
+      r.dataset.mode = set[i];
+      if (hint?.html) el.innerHTML = hint.html; else el.textContent = hint?.text || '';
+      r.querySelector('.select').hidden = flowOf(k, set[i]) === 'none';
+      const tools = r.querySelector('.mic-tools');
+      if (tools) tools.hidden = set[i] !== 'send';
+      const q = r.querySelector('.quality-row');
+      if (q) q.hidden = set[i] !== 'send';
+    });
+    document.body.append(c);
+    left = Math.max(left, c.offsetHeight);
+    c.remove();
+  }
+  root.classList.remove('measuring');
+  return Math.ceil(panelsTop + Math.max(left, right) + parseFloat(css.paddingBottom));
+}
+
+// At start, size the (still hidden) window to its contents, within the screen, then show it.
+async function fitWindow() {
+  try {
+    const width = 1180; // wide enough for the set-up tiles and two columns; the PC side makes it fit the screen
+    // First as tall as the screen allows, so the measurement sees the full layout rather than the short-screen one.
+    const resized = new Promise((r) => {
+      const t = setTimeout(r, 400);
+      addEventListener('resize', () => { clearTimeout(t); requestAnimationFrame(() => r()); }, { once: true });
+    });
+    await invoke('fit_window', { width, height: 10000 });
+    await resized;
+    await document.fonts.ready;
+    await invoke('fit_window', { width, height: naturalHeight() });
+  } catch { /* an older backend: keep the default size */ }
+  invoke('window_ready').catch(() => {});
+}
+
 // ---------------------------------------------------------------------------------------------
 // Start
 // ---------------------------------------------------------------------------------------------
 
 (async function init() {
-  loadSettings();
+  const firstRun = loadSettings();
   applyTheme();
   $('addr').value = settings.addr || '';
   $('startupAction').value = settings.startup;
   $('closeToTray').checked = settings.closeToTray;
   invoke('set_close_to_tray', { on: settings.closeToTray }).catch(() => {});
+  $('denoise').checked = settings.denoise;
+  $('autoLevel').checked = settings.autoLevel;
+  $('quality').value = settings.quality === '1080p' ? '1080p' : '720p';
+  $('miniMode').value = settings.mini;
+  applyMicProcessing();
+  applyLatency();
+  for (const k of ['system_audio', 'microphone']) {
+    if ((settings.volume[k] ?? 100) !== 100) invoke('set_volume', { kind: k, percent: settings.volume[k] }).catch(() => {});
+  }
   renderSecretsInfo();
+  renderStartupPeers();
   renderStartupNote();
   selectTab(settings.tab || 'nearby');
-  renderRecent();
+  renderSaved();
   renderPeers();
+  // In a VM (or a Citrix or Remote Desktop session) this PC most likely borrows the devices of a real one:
+  // suggest that set-up, and pick it on the very first start. Any set-up can still be chosen.
+  try {
+    const vm = await invoke('virtual_machine');
+    if (vm) {
+      $('vmTag').hidden = false;
+      $('vmTag').title = `This looks like ${vm}`;
+      if (firstRun) {
+        setModes('send', 'play', 'play');
+        selectTab('host');
+        showToast(`This looks like ${vm}, so "Borrow devices" is picked. You can choose another set-up at any time.`, 'info', 9000);
+      }
+    } else if (firstRun) {
+      setModes('play', 'send', 'send');
+      selectTab('nearby');
+    }
+  } catch { /* an older backend */ }
   invoke('device_name').then((n) => ($('deviceName').textContent = n)).catch(() => {});
   window.__TAURI__.app?.getVersion?.().then((v) => ($('version').textContent = 'v' + v)).catch(() => {});
   try { vcamInstalled = await invoke('virtual_camera_installed'); } catch { vcamInstalled = null; }
+  try { cableSetup = await invoke('cable_setup_available'); } catch { cableSetup = false; }
   refreshFirewall();
   await loadDevices();
-  // Pick up devices that appear/disappear (e.g. after installing VB-Cable), but never mid-session.
+  await fitWindow();
+  // Pick up devices that appear/disappear (e.g. after installing VB-CABLE), but never mid-session.
   setInterval(() => { if (!session.active) loadDevices(); }, 3000);
   try { await invoke('start_discovery'); } catch (e) { log('Network discovery unavailable: ' + e, 'warn'); }
   setPill('idle', 'Ready');
@@ -799,8 +1255,5 @@ $('fwFixBtn').onclick = fixFirewall;
   // Automatic start (Settings > Start-up).
   if (settings.startup === 'listen') startListen();
   else if (settings.startup === 'phone') startPhone();
-  else if (settings.startup === 'connect' && settings.recent) {
-    $('addr').value = settings.recent.addr;
-    startConnect(settings.recent.addr, settings.recent.pin);
-  }
+  else if (settings.startup === 'connect' && startupPc()) connectSaved(startupPc());
 })();

@@ -38,6 +38,8 @@
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
     <symbol id="i-up" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M17 7 7 17"/><path d="M17 17H7V7"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/></symbol>
+    <symbol id="i-pip" viewBox="0 0 24 24"><path d="M2 10V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4"/><path d="M2 14v4a2 2 0 0 0 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="2"/></symbol>
     <symbol id="i-cable" viewBox="0 0 24 24"><circle cx="6" cy="17" r="3"/><circle cx="18" cy="7" r="3"/><path d="M6 14c0-6 12-1 12-4"/></symbol>
   </svg>
 
@@ -68,28 +70,28 @@
     </div>
 
     <main class="layout" id="layout">
+      <div class="scenes" id="scenes" role="group" aria-label="Presets">
+        <button class="scene" data-scene="host">
+          <span class="scene-art"><img src="art/tile-lend.svg" alt=""></span>
+          <strong>Lend my devices</strong><small>My headphones, mic and webcam are here. Another PC or a VM uses them.</small>
+          <span class="scene-flow" aria-hidden="true"><span class="play"><svg class="i"><use href="#i-headphones"/></svg><svg class="i dir"><use href="#i-receive"/></svg></span><span class="send"><svg class="i"><use href="#i-mic"/></svg><svg class="i dir"><use href="#i-send"/></svg></span><span class="send"><svg class="i"><use href="#i-video"/></svg><svg class="i dir"><use href="#i-send"/></svg></span></span>
+        </button>
+        <button class="scene" data-scene="vm">
+          <span class="scene-art"><img src="art/tile-borrow.svg" alt=""></span>
+          <strong>Borrow devices<span class="scene-tag" id="vmTag" hidden>Suggested</span></strong><small>This PC or VM uses the headphones, mic and webcam of another PC.</small>
+          <span class="scene-flow" aria-hidden="true"><span class="send"><svg class="i"><use href="#i-headphones"/></svg><svg class="i dir"><use href="#i-send"/></svg></span><span class="play"><svg class="i"><use href="#i-mic"/></svg><svg class="i dir"><use href="#i-receive"/></svg></span><span class="play"><svg class="i"><use href="#i-video"/></svg><svg class="i dir"><use href="#i-receive"/></svg></span></span>
+        </button>
+        <button class="scene" data-scene="phone">
+          <span class="scene-art"><img src="art/tile-phone.svg" alt=""></span>
+          <strong>Use my phone</strong><small>My Android phone becomes this PC's mic, webcam or headphones.</small>
+          <span class="scene-flow" aria-hidden="true"><span class="send"><svg class="i"><use href="#i-headphones"/></svg><svg class="i dir"><use href="#i-send"/></svg></span><span class="play"><svg class="i"><use href="#i-mic"/></svg><svg class="i dir"><use href="#i-receive"/></svg></span><span class="play"><svg class="i"><use href="#i-video"/></svg><svg class="i dir"><use href="#i-receive"/></svg></span></span>
+        </button>
+      </div>
+
       <section class="panel" id="routesPanel" aria-labelledby="routesTitle">
         <div class="panel-head">
           <h2 id="routesTitle">Streams</h2>
           <p id="routesHint">Pick a preset, or set each stream yourself.</p>
-        </div>
-
-        <div class="scenes" id="scenes" role="group" aria-label="Presets">
-          <button class="scene" data-scene="host">
-            <span class="scene-art"><img src="art/tile-lend.svg" alt=""></span>
-            <strong>Lend my devices</strong><small>My headphones, mic and webcam are here. Another PC or a VM uses them.</small>
-            <span class="scene-flow" aria-hidden="true"><span class="play"><svg class="i"><use href="#i-headphones"/></svg><svg class="i dir"><use href="#i-receive"/></svg></span><span class="send"><svg class="i"><use href="#i-mic"/></svg><svg class="i dir"><use href="#i-send"/></svg></span><span class="send"><svg class="i"><use href="#i-video"/></svg><svg class="i dir"><use href="#i-send"/></svg></span></span>
-          </button>
-          <button class="scene" data-scene="vm">
-            <span class="scene-art"><img src="art/tile-borrow.svg" alt=""></span>
-            <strong>Borrow devices</strong><small>This PC or VM uses the headphones, mic and webcam of another PC.</small>
-            <span class="scene-flow" aria-hidden="true"><span class="send"><svg class="i"><use href="#i-headphones"/></svg><svg class="i dir"><use href="#i-send"/></svg></span><span class="play"><svg class="i"><use href="#i-mic"/></svg><svg class="i dir"><use href="#i-receive"/></svg></span><span class="play"><svg class="i"><use href="#i-video"/></svg><svg class="i dir"><use href="#i-receive"/></svg></span></span>
-          </button>
-          <button class="scene" data-scene="phone">
-            <span class="scene-art"><img src="art/tile-phone.svg" alt=""></span>
-            <strong>Use my phone</strong><small>My Android phone becomes this PC's mic, webcam or headphones.</small>
-            <span class="scene-flow" aria-hidden="true"><span class="send"><svg class="i"><use href="#i-headphones"/></svg><svg class="i dir"><use href="#i-send"/></svg></span><span class="play"><svg class="i"><use href="#i-mic"/></svg><svg class="i dir"><use href="#i-receive"/></svg></span><span class="play"><svg class="i"><use href="#i-video"/></svg><svg class="i dir"><use href="#i-receive"/></svg></span></span>
-          </button>
         </div>
 
         <div class="routes">
@@ -108,6 +110,7 @@
             <div class="route-live" hidden>
               <div class="meter"><div class="meter-fill"></div></div>
               <div class="chips"></div>
+              <input type="range" class="volume" min="0" max="200" step="5" value="100" title="Volume here" aria-label="Volume of the received sound">
               <button class="mute-btn" title="Mute" aria-pressed="false"><svg class="i"><use href="#i-volume"/></svg></button>
             </div>
           </article>
@@ -122,11 +125,18 @@
             </div>
             <div class="route-body">
               <label class="select"><span class="deviceLabel"></span><select class="device"></select></label>
+              <div class="mic-tools" id="micTools">
+                <label class="check"><input type="checkbox" id="denoise"><span>Reduce background noise</span></label>
+                <label class="check"><input type="checkbox" id="autoLevel"><span>Even out my volume</span></label>
+                <button class="btn ghost small" id="micTestBtn"><svg class="i"><use href="#i-mic"/></svg>Test</button>
+              </div>
+              <div class="mic-test" id="micTest" hidden><div class="meter"><div class="meter-fill"></div></div><span>Speak: the bar should reach the yellow part.</span></div>
               <p class="hint"></p>
             </div>
             <div class="route-live" hidden>
               <div class="meter"><div class="meter-fill"></div></div>
               <div class="chips"></div>
+              <input type="range" class="volume" min="0" max="200" step="5" value="100" title="Volume here" aria-label="Volume of the received microphone">
               <button class="mute-btn" title="Mute" aria-pressed="false"><svg class="i"><use href="#i-mic"/></svg></button>
             </div>
           </article>
@@ -141,6 +151,7 @@
             </div>
             <div class="route-body">
               <label class="select"><span class="deviceLabel"></span><select class="device"></select></label>
+              <label class="select quality-row"><span>Quality</span><select id="quality"><option value="720p">720p, 30 fps</option><option value="1080p">1080p, 30 fps</option></select></label>
               <p class="hint"></p>
             </div>
             <div class="route-live" hidden>
@@ -164,10 +175,9 @@
 
             <div class="tab-body" id="tab-nearby">
               <img class="nearby-art" src="art/hero-nearby.webp" alt="">
-              <div class="recent" id="recent" hidden>
-                <img class="recent-art" src="art/dev-pc.svg" alt="">
-                <div class="recent-text"><small>Last connected</small><strong id="recentName"></strong><span id="recentAddr"></span></div>
-                <button class="btn primary" id="recentBtn">Reconnect</button>
+              <div class="saved" id="saved" hidden>
+                <div class="section-label"><span>Saved PCs</span></div>
+                <div class="saved-list" id="savedList"></div>
               </div>
               <div class="section-label"><span>On this network</span><span class="scan">searching</span></div>
               <div class="peers" id="peers"></div>
@@ -212,6 +222,7 @@
               <div class="state" id="state">Starting...</div>
               <div class="detail" id="detail"></div>
             </div>
+            <button class="icon-btn" id="miniBtn" title="Show the mini window" aria-label="Show the mini window" aria-pressed="false"><svg class="i"><use href="#i-pip"/></svg></button>
             <button class="btn danger" id="stopBtn">Stop</button>
           </div>
 
@@ -241,6 +252,7 @@
             <div class="stat"><small>Connected</small><strong id="liveTime">0:00</strong></div>
             <div class="stat"><small>Connection</small><strong id="liveQuality">Good</strong></div>
             <div class="stat"><small>Data</small><strong id="liveRate">0 kbps</strong></div>
+            <div class="stat" id="liveDelayStat" title=""><small>Delay</small><strong id="liveDelay">-</strong></div>
           </div>
         </div>
       </section>
@@ -264,6 +276,22 @@
       </section>
 
       <section class="set-group">
+        <h3>While streaming</h3>
+        <div class="seg wide leds two" id="latencySeg" role="radiogroup" aria-label="Delay">
+          <button data-latency="low" role="radio">Low delay</button><button data-latency="smooth" role="radio">Smooth</button>
+        </div>
+        <p class="note" id="latencyNote"></p>
+        <label class="field"><span>Mini window</span>
+          <select id="miniMode">
+            <option value="hidden">When Crosswire is minimised or in the tray</option>
+            <option value="always">Always, on top of other windows</option>
+            <option value="never">Never</option>
+          </select>
+        </label>
+        <p class="note">A small bar with mute buttons and Stop. Drag it anywhere; close it to hide it until the next session.</p>
+      </section>
+
+      <section class="set-group">
         <h3>Pairing</h3>
         <label class="switch-row"><span><strong>Keep the same PIN</strong><small id="keepPinInfo">A new PIN every time you start waiting</small></span><input type="checkbox" class="switch" id="keepPin"></label>
         <label class="switch-row"><span><strong>Keep the same phone code</strong><small id="keepCodeInfo">A new code every time you show the QR code</small></span><input type="checkbox" class="switch" id="keepCode"></label>
@@ -277,10 +305,11 @@
           <select id="startupAction">
             <option value="none">Do nothing</option>
             <option value="listen">Wait for the other PC</option>
-            <option value="connect">Reconnect to the last PC</option>
+            <option value="connect">Connect to a saved PC</option>
             <option value="phone">Wait for my phone</option>
           </select>
         </label>
+        <label class="field" id="startupPeerField" hidden><span>Which PC</span><select id="startupPeer"></select></label>
         <p class="note" id="startupNote"></p>
         <label class="switch-row"><span><strong>Keep running when the window is closed</strong><small>Streaming carries on. Open Crosswire again from the notification area.</small></span><input type="checkbox" class="switch" id="closeToTray"></label>
       </section>
@@ -288,7 +317,7 @@
       <section class="set-group">
         <h3>This PC</h3>
         <div class="check-row" id="vcamRow"><img class="check-art" src="art/obj-webcam.svg" alt=""><span class="check-dot"></span><div><strong>Virtual camera</strong><small id="vcamInfo">Checking...</small></div></div>
-        <div class="check-row" id="cableRow"><img class="check-art" src="art/obj-mic.svg" alt=""><span class="check-dot"></span><div><strong>Virtual microphone (VB-Cable)</strong><small id="cableInfo">Checking...</small></div></div>
+        <div class="check-row" id="cableRow"><img class="check-art" src="art/obj-mic.svg" alt=""><span class="check-dot"></span><div><strong>Virtual microphone <span class="nowrap">(VB-CABLE)</span></strong><small id="cableInfo">Checking...</small></div><button class="btn ghost small" id="cableFixBtn" data-install-cable hidden>Install</button></div>
         <div class="check-row" id="fwRow"><img class="check-art" src="art/dev-pc.svg" alt=""><span class="check-dot"></span><div><strong>Windows Firewall</strong><small id="fwInfo">Checking...</small></div><button class="btn ghost small" id="fwFixBtn" hidden>Fix</button></div>
       </section>
 

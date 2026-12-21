@@ -78,6 +78,10 @@ pub enum Message {
         version: u32,
         name: String,
         streams: Vec<StreamIntent>,
+        /// Optional extras this side understands (see [`FEATURE_LATENCY`]). Older apps and the phone page
+        /// leave it out, and they ignore it when we send it, so it needs no new protocol version.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<String>,
     },
     /// `kinds` lists the streams in m-line order so the answering side can map them.
     Offer {
@@ -91,6 +95,24 @@ pub enum Message {
         message: String,
     },
     Bye,
+    /// Delay readings for one stream, about once a second (only sent to a peer that listed
+    /// [`FEATURE_LATENCY`]). The sending side reports how long its capture and encoding take; the
+    /// playing side reports the whole delay it worked out, so both ends can show it.
+    Latency {
+        kind: StreamKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capture_ms: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        total_ms: Option<f32>,
+    },
+}
+
+/// In `Hello.features`: this side sends and understands [`Message::Latency`].
+pub const FEATURE_LATENCY: &str = "latency";
+
+/// The extras this build understands, for `Hello.features`.
+pub fn our_features() -> Vec<String> {
+    vec![FEATURE_LATENCY.to_string()]
 }
 
 pub struct SecureChannel<S> {
@@ -100,6 +122,9 @@ pub struct SecureChannel<S> {
     dir: u8,
     send_ctr: u64,
     recv_ctr: u64,
+    /// Bytes read but not yet a whole frame. [`SecureChannel::recv`] keeps them here so it can be cancelled (in a
+    /// `select!`) between reads without losing part of a frame.
+    rbuf: Vec<u8>,
 }
 
 fn nonce(dir: u8, ctr: u64) -> Nonce {
@@ -147,6 +172,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
             dir: if is_listener { 0 } else { 1 },
             send_ctr: 0,
             recv_ctr: 0,
+            rbuf: Vec::new(),
         })
     }
 
@@ -161,14 +187,39 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
     }
 
     /// Receive and authenticate one message. A wrong PIN fails here.
+    /// Cancel-safe: if the future is dropped before it returns, no bytes are lost and the next call carries on.
     pub async fn recv(&mut self) -> Result<Message> {
-        let ct = read_frame(&mut self.io).await?;
+        let ct = self.next_frame().await?;
         let plain = self
             .cipher
             .decrypt(&nonce(self.dir ^ 1, self.recv_ctr), ct.as_slice())
             .map_err(|_| anyhow!("wrong PIN or corrupted message"))?;
         self.recv_ctr += 1;
         Ok(serde_json::from_slice(&plain)?)
+    }
+
+    /// The next length-prefixed frame. Only `read` (which takes nothing from the stream unless it completes) is
+    /// awaited, and the buffer changes only after it completes, so dropping this future is harmless.
+    async fn next_frame(&mut self) -> Result<Vec<u8>> {
+        loop {
+            if self.rbuf.len() >= 4 {
+                let len = u32::from_be_bytes([self.rbuf[0], self.rbuf[1], self.rbuf[2], self.rbuf[3]]) as usize;
+                if len > MAX_FRAME {
+                    bail!("peer sent an oversized frame");
+                }
+                if self.rbuf.len() >= 4 + len {
+                    let frame = self.rbuf[4..4 + len].to_vec();
+                    self.rbuf.drain(..4 + len);
+                    return Ok(frame);
+                }
+            }
+            let mut chunk = [0u8; 4096];
+            let n = self.io.read(&mut chunk).await.context("connection closed")?;
+            if n == 0 {
+                bail!("connection closed");
+            }
+            self.rbuf.extend_from_slice(&chunk[..n]);
+        }
     }
 
     /// Split into an independent writer/reader pair is not needed yet; expose the raw
@@ -206,6 +257,7 @@ mod tests {
             version: 2,
             name: "vm".into(),
             streams: streams.clone(),
+            features: our_features(),
         })
         .await
         .unwrap();
@@ -232,6 +284,27 @@ mod tests {
         assert!(l.recv().await.is_err()); // ...but nothing decrypts
     }
 
+    // The session's control loop waits for a message and for its own outgoing ones in one `select!`, so a
+    // receive can be dropped halfway through a frame; the rest must still arrive as one message.
+    #[tokio::test]
+    async fn a_cancelled_receive_loses_nothing() {
+        let (a, b) = duplex(4096);
+        let (l, c) = tokio::join!(
+            SecureChannel::establish(a, "222222", true),
+            SecureChannel::establish(b, "222222", false)
+        );
+        let (mut l, mut c) = (l.unwrap(), c.unwrap());
+        let plain = serde_json::to_vec(&Message::Bye).unwrap();
+        let ct = c.cipher.encrypt(&nonce(c.dir, c.send_ctr), plain.as_slice()).unwrap();
+        let mut frame = (ct.len() as u32).to_be_bytes().to_vec();
+        frame.extend_from_slice(&ct);
+        c.io.write_all(&frame[..6]).await.unwrap();
+        let cut = tokio::time::timeout(std::time::Duration::from_millis(50), l.recv()).await;
+        assert!(cut.is_err(), "a half frame must not be a message");
+        c.io.write_all(&frame[6..]).await.unwrap();
+        assert!(matches!(l.recv().await.unwrap(), Message::Bye));
+    }
+
     #[tokio::test]
     async fn tampering_and_replay_are_rejected() {
         let (a, b) = duplex(4096);
@@ -244,6 +317,36 @@ mod tests {
         c.send_ctr = 5;
         c.send(&Message::Bye).await.unwrap();
         assert!(l.recv().await.is_err());
+    }
+
+    /// A hello from an app that predates `features` (or from the phone page) still parses, and ours parses
+    /// in a reader that does not know the field.
+    #[test]
+    fn hello_features_are_optional_both_ways() {
+        let old = r#"{"type":"hello","version":3,"name":"STUDIO-PC","streams":[]}"#;
+        match serde_json::from_str::<Message>(old).unwrap() {
+            Message::Hello { features, .. } => assert!(features.is_empty()),
+            m => panic!("unexpected {m:?}"),
+        }
+        #[derive(Deserialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        #[allow(dead_code)]
+        enum OldMessage {
+            Hello {
+                version: u32,
+                name: String,
+                streams: Vec<StreamIntent>,
+            },
+        }
+        let ours = serde_json::to_string(&Message::Hello {
+            version: PROTOCOL_VERSION,
+            name: "STUDIO-PC".into(),
+            streams: vec![],
+            features: our_features(),
+        })
+        .unwrap();
+        assert!(ours.contains("\"latency\""), "{ours}");
+        assert!(serde_json::from_str::<OldMessage>(&ours).is_ok());
     }
 
     fn intent(kind: StreamKind, role: Role) -> StreamIntent {

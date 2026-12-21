@@ -16,7 +16,9 @@ hmac = "0.13.0"
 if-addrs = "0.16.0"
 jpeg-encoder = "0.7.1"
 mdns-sd = "0.23.1"
+nnnoiseless = { version = "0.5", default-features = false }
 openh264 = "0.9.10"
+openh264-sys2 = "0.9.10"
 opus = "0.4.0"
 qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 rand = "0.10.5"
@@ -30,7 +32,7 @@ tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "sync", "tim
 tokio-tungstenite = "0.30.0"
 tracing = "0.1.45"
 wasapi = "0.28.0"
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Media_MediaFoundation", "Win32_Media_KernelStreaming", "Win32_System_Registry", "Win32_NetworkManagement_WindowsFirewall", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Variant"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Media_MediaFoundation", "Win32_Media_KernelStreaming", "Win32_System_Registry", "Win32_NetworkManagement_WindowsFirewall", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Variant", "Win32_System_Performance", "Win32_System_Diagnostics_ToolHelp"] }
 
 [dev-dependencies]
 tokio = { version = "1.54.2", features = ["signal"] }

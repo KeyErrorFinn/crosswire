@@ -51,6 +51,14 @@ impl AudioEncoder {
         })
     }
 
+    /// How far ahead of the output the encoder looks (part of the delay it adds besides the frame itself).
+    pub fn lookahead_ms(&mut self) -> f32 {
+        self.enc
+            .get_lookahead()
+            .map(|s| s as f32 * 1000.0 / SAMPLE_RATE as f32)
+            .unwrap_or(0.0)
+    }
+
     /// Encode exactly one 10 ms frame (`FRAME_VALUES` interleaved f32 samples).
     pub fn encode(&mut self, pcm: &[f32]) -> Result<&[u8]> {
         anyhow::ensure!(

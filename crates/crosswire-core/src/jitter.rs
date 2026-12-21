@@ -5,16 +5,24 @@
 //! resampling (linear interpolation, at most +/-0.5 % speed change), which is far
 //! below the audible threshold but enough to absorb real-world crystal drift
 //! (tens to hundreds of ppm) without ever stalling.
+//!
+//! The target adapts: it is what the device's block, one packet and the jitter actually
+//! seen on the network need, plus a small margin, so a steady LAN keeps only about 20 ms
+//! buffered while Wi-Fi or a busy VM gets more. An underrun raises it for a while.
 
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 use crate::codec::{CHANNELS, SAMPLE_RATE};
 
 #[derive(Debug, Clone, Copy)]
 pub struct PlayoutConfig {
-    /// Fill level the controller steers towards.
+    /// Lowest fill level the controller steers towards (the adaptive target never goes below it).
     pub target_ms: u32,
-    /// Output starts only once this much audio is buffered (initial / after underrun).
+    /// Highest fill level the jitter estimate may raise the target to.
+    pub max_target_ms: u32,
+    /// Output starts only once this much audio is buffered (initial start; after an underrun the
+    /// current target is used).
     pub prebuffer_ms: u32,
     /// Above this fill, the oldest audio is discarded.
     pub max_ms: u32,
@@ -23,8 +31,9 @@ pub struct PlayoutConfig {
 impl Default for PlayoutConfig {
     fn default() -> Self {
         Self {
-            target_ms: 30,
-            prebuffer_ms: 30,
+            target_ms: 12,
+            max_target_ms: 90,
+            prebuffer_ms: 20,
             max_ms: 150,
         }
     }
@@ -36,6 +45,62 @@ pub struct PlayoutStats {
     pub underruns: u64,
     pub overruns: u64,
     pub ratio: f32,
+    /// The fill level currently aimed for.
+    pub target_ms: f32,
+    /// Spread of packet arrival times over the last few seconds.
+    pub jitter_ms: f32,
+}
+
+/// How long each half of the jitter window lasts (the estimate covers the last 2 to 4 s).
+const JITTER_BUCKET: Duration = Duration::from_secs(2);
+/// Kept on top of the computed need.
+const MARGIN_MS: f64 = 3.0;
+/// Added to the target by each underrun, fading out over about ten seconds.
+const UNDERRUN_BOOST_MS: f64 = 8.0;
+/// "Smooth" mode (see [`Playout::set_smooth`]): the lowest target and the margin on top of the measured need.
+/// Enough to ride out the pauses of a busy Wi-Fi network or a VM that is short of CPU.
+const SMOOTH_FLOOR_MS: f64 = 60.0;
+const SMOOTH_MARGIN_MS: f64 = 15.0;
+
+/// Arrival-time spread of the pushed audio: how late each block came compared with the
+/// audio clock, as the range (latest minus earliest) over a sliding window.
+#[derive(Debug, Default)]
+struct JitterMeter {
+    start: Option<Instant>,
+    /// Audio pushed so far, in seconds.
+    audio_s: f64,
+    bucket_start: Option<Instant>,
+    cur: Option<(f64, f64)>,
+    prev: Option<(f64, f64)>,
+}
+
+impl JitterMeter {
+    fn on_push(&mut self, now: Instant, frames: usize) {
+        let start = *self.start.get_or_insert(now);
+        // How late this block is against the audio clock (seconds; only differences matter).
+        let lateness = now.duration_since(start).as_secs_f64() - self.audio_s;
+        self.audio_s += frames as f64 / SAMPLE_RATE as f64;
+        let bucket_start = *self.bucket_start.get_or_insert(now);
+        if now.duration_since(bucket_start) >= JITTER_BUCKET {
+            self.prev = self.cur.take();
+            self.bucket_start = Some(now);
+        }
+        let (lo, hi) = self.cur.get_or_insert((lateness, lateness));
+        *lo = lo.min(lateness);
+        *hi = hi.max(lateness);
+    }
+
+    fn jitter_ms(&self) -> f64 {
+        let (mut lo, mut hi) = match self.cur {
+            Some(c) => c,
+            None => return 0.0,
+        };
+        if let Some((plo, phi)) = self.prev {
+            lo = lo.min(plo);
+            hi = hi.max(phi);
+        }
+        (hi - lo) * 1000.0
+    }
 }
 
 pub struct Playout {
@@ -50,11 +115,23 @@ pub struct Playout {
     ratio: f64,
     underruns: u64,
     overruns: u64,
+    jitter: JitterMeter,
+    /// Largest block pushed recently (one packet), in frames.
+    packet_frames: usize,
+    /// Size of the device's last pull, in frames.
+    pull_frames: usize,
+    /// Extra target after underruns, in ms, and when it was last raised.
+    boost_ms: f64,
+    boost_at: Option<Instant>,
+    /// Target currently aimed for, in frames.
+    target: f64,
+    /// Trade delay for fewer dropouts (see [`Playout::set_smooth`]).
+    smooth: bool,
 }
 
 impl Playout {
     pub fn new(cfg: PlayoutConfig) -> Self {
-        let target = Self::ms_to_frames(cfg.target_ms) as f64;
+        let target = Self::ms_to_frames(cfg.prebuffer_ms.max(cfg.target_ms)) as f64;
         Self {
             cfg,
             q: VecDeque::with_capacity(Self::ms_to_frames(cfg.max_ms) + 4096),
@@ -64,11 +141,28 @@ impl Playout {
             ratio: 1.0,
             underruns: 0,
             overruns: 0,
+            jitter: JitterMeter::default(),
+            packet_frames: 0,
+            pull_frames: 0,
+            boost_ms: 0.0,
+            boost_at: None,
+            target,
+            smooth: false,
         }
+    }
+
+    /// Smooth: keep a larger buffer (at least 60 ms) so short network stalls never cut the sound.
+    /// Low delay (the default): keep only what the measured jitter needs.
+    pub fn set_smooth(&mut self, smooth: bool) {
+        self.smooth = smooth;
     }
 
     fn ms_to_frames(ms: u32) -> usize {
         (SAMPLE_RATE as usize * ms as usize) / 1000
+    }
+
+    fn frames_to_ms(frames: f64) -> f64 {
+        frames * 1000.0 / SAMPLE_RATE as f64
     }
 
     /// Frames currently buffered (not counting the fractional position).
@@ -76,29 +170,72 @@ impl Playout {
         self.q.len()
     }
 
-    /// Push interleaved stereo f32 samples.
+    /// Push interleaved stereo f32 samples that arrived now.
     pub fn push(&mut self, samples: &[f32]) {
+        self.push_at(samples, Instant::now());
+    }
+
+    /// Push interleaved stereo f32 samples that arrived at `now` (lets tests simulate time).
+    pub fn push_at(&mut self, samples: &[f32], now: Instant) {
+        let frames = samples.len() / CHANNELS;
+        self.jitter.on_push(now, frames);
+        // A packet's size only shrinks slowly, so one large packet keeps counting for a while.
+        self.packet_frames = frames.max(self.packet_frames.saturating_sub(self.packet_frames / 64));
+        self.update_target(now);
         for f in samples.as_chunks::<CHANNELS>().0 {
             self.q.push_back([f[0], f[1]]);
         }
-        let max = Self::ms_to_frames(self.cfg.max_ms);
+        let max = Self::ms_to_frames(self.cfg.max_ms).max(self.target as usize * 2);
         if self.q.len() > max {
             // Too far behind (burst after a network stall): drop oldest, keep the target.
-            let keep = Self::ms_to_frames(self.cfg.target_ms);
-            let drop = self.q.len() - keep;
+            let drop = self.q.len() - self.target as usize;
             self.q.drain(..drop);
             self.pos = 0.0;
             self.overruns += 1;
         }
     }
 
+    /// What the buffer must hold when the device asks for a block: that block, one packet's
+    /// worth (packets and pulls are not in step), the arrival spread seen, and a margin.
+    fn update_target(&mut self, now: Instant) {
+        if let Some(at) = self.boost_at {
+            let faded = now.duration_since(at).as_secs_f64() / 10.0;
+            if faded >= 1.0 {
+                self.boost_ms = 0.0;
+                self.boost_at = None;
+            }
+        }
+        let boost = match self.boost_at {
+            Some(at) => self.boost_ms * (1.0 - now.duration_since(at).as_secs_f64() / 10.0).max(0.0),
+            None => 0.0,
+        };
+        let (floor, margin) = if self.smooth {
+            (SMOOTH_FLOOR_MS.max(self.cfg.target_ms as f64), SMOOTH_MARGIN_MS)
+        } else {
+            (self.cfg.target_ms as f64, MARGIN_MS)
+        };
+        let need_ms = Self::frames_to_ms(self.pull_frames as f64)
+            + Self::frames_to_ms(self.packet_frames as f64)
+            + self.jitter.jitter_ms()
+            + margin
+            + boost;
+        let ms = need_ms.clamp(floor, (self.cfg.max_target_ms as f64).max(floor + margin));
+        self.target = Self::ms_to_frames(1) as f64 * ms;
+    }
+
     /// Fill `out` (interleaved stereo f32) with audio; pads with silence on underrun.
     pub fn pull(&mut self, out: &mut [f32]) {
         let n_frames = out.len() / CHANNELS;
-        let prebuffer = Self::ms_to_frames(self.cfg.prebuffer_ms);
-        let target = Self::ms_to_frames(self.cfg.target_ms) as f64;
+        self.pull_frames = n_frames;
+        let target = self.target;
 
         if !self.playing {
+            // First start: the configured prebuffer; after an underrun: the (raised) target.
+            let prebuffer = if self.underruns == 0 {
+                Self::ms_to_frames(self.cfg.prebuffer_ms)
+            } else {
+                target as usize
+            };
             if self.q.len() >= prebuffer.max(n_frames + 2) {
                 self.playing = true;
                 self.fill_avg = self.q.len() as f64;
@@ -111,7 +248,7 @@ impl Playout {
         // Update the smoothed fill and derive the resampling ratio for this block.
         let fill_now = self.q.len() as f64 - self.pos;
         self.fill_avg += 0.05 * (fill_now - self.fill_avg);
-        let err_ms = (self.fill_avg - target) * 1000.0 / SAMPLE_RATE as f64;
+        let err_ms = Self::frames_to_ms(self.fill_avg - target);
         // Positive error (too much buffered) => consume faster.
         let desired = 1.0 + (err_ms * 0.0003).clamp(-0.005, 0.005);
         self.ratio += 0.1 * (desired - self.ratio);
@@ -119,13 +256,21 @@ impl Playout {
         for i in 0..n_frames {
             let idx = self.pos as usize;
             if idx + 1 >= self.q.len() {
-                // Underrun: output silence for the rest and re-buffer.
+                // Underrun: output silence for the rest, aim higher for a while, and re-buffer.
                 for v in &mut out[i * CHANNELS..] {
                     *v = 0.0;
                 }
                 self.underruns += 1;
                 self.playing = false;
                 self.pos = 0.0;
+                let now = Instant::now();
+                let left = match self.boost_at {
+                    Some(at) => self.boost_ms * (1.0 - now.duration_since(at).as_secs_f64() / 10.0).max(0.0),
+                    None => 0.0,
+                };
+                self.boost_ms = (left + UNDERRUN_BOOST_MS).min(self.cfg.max_target_ms as f64);
+                self.boost_at = Some(now);
+                self.update_target(now);
                 return;
             }
             let frac = (self.pos - idx as f64) as f32;
@@ -144,10 +289,12 @@ impl Playout {
 
     pub fn stats(&self) -> PlayoutStats {
         PlayoutStats {
-            fill_ms: (self.q.len() as f64 - self.pos) as f32 * 1000.0 / SAMPLE_RATE as f32,
+            fill_ms: Self::frames_to_ms(self.q.len() as f64 - self.pos) as f32,
             underruns: self.underruns,
             overruns: self.overruns,
             ratio: self.ratio as f32,
+            target_ms: Self::frames_to_ms(self.target) as f32,
+            jitter_ms: self.jitter.jitter_ms() as f32,
         }
     }
 }
@@ -161,32 +308,55 @@ mod tests {
         vec![0.25; FRAME_VALUES]
     }
 
+    /// A simulated clock: block `n` of 10 ms arrives at `t0 + n * 10 ms (+ late)`.
+    struct Sim {
+        t0: Instant,
+        n: u64,
+    }
+    impl Sim {
+        fn new() -> Self {
+            Self {
+                t0: Instant::now(),
+                n: 0,
+            }
+        }
+        fn push(&mut self, p: &mut Playout, late_ms: u64) {
+            p.push_at(&ramp_block(), self.t0 + Duration::from_millis(self.n * 10 + late_ms));
+            self.n += 1;
+        }
+    }
+
     #[test]
     fn silence_until_prebuffered_then_plays() {
         let mut p = Playout::new(PlayoutConfig::default());
+        let mut sim = Sim::new();
         let mut out = vec![1.0; FRAME_VALUES];
         p.pull(&mut out);
         assert!(out.iter().all(|v| *v == 0.0));
-        for _ in 0..4 {
-            p.push(&ramp_block()); // 40 ms
+        for _ in 0..3 {
+            sim.push(&mut p, 0); // 30 ms
         }
         p.pull(&mut out);
         assert!(out.iter().all(|v| (*v - 0.25).abs() < 1e-6));
     }
 
     #[test]
-    fn underrun_is_counted_and_recovers() {
+    fn underrun_is_counted_raises_the_target_and_recovers() {
         let mut p = Playout::new(PlayoutConfig::default());
+        let mut sim = Sim::new();
         for _ in 0..4 {
-            p.push(&ramp_block());
+            sim.push(&mut p, 0);
         }
         let mut out = vec![0.0; FRAME_VALUES];
+        p.pull(&mut out);
+        let before = p.stats().target_ms;
         for _ in 0..10 {
             p.pull(&mut out);
         }
         assert!(p.stats().underruns >= 1);
-        for _ in 0..4 {
-            p.push(&ramp_block());
+        assert!(p.stats().target_ms > before, "{:?}", p.stats());
+        for _ in 0..6 {
+            sim.push(&mut p, 0);
         }
         p.pull(&mut out);
         assert!(out.iter().any(|v| *v != 0.0));
@@ -196,14 +366,89 @@ mod tests {
     fn overrun_drops_oldest() {
         let mut p = Playout::new(PlayoutConfig {
             target_ms: 20,
+            max_target_ms: 30,
             prebuffer_ms: 20,
             max_ms: 60,
         });
+        let mut sim = Sim::new();
         for _ in 0..20 {
-            p.push(&ramp_block()); // 200 ms in total
+            sim.push(&mut p, 0); // 200 ms in total
         }
         assert!(p.stats().overruns >= 1);
         assert!(p.buffered_frames() <= SAMPLE_RATE as usize * 60 / 1000);
+    }
+
+    /// Steady 10 ms packets and 10 ms pulls: the buffer settles near 20-25 ms, not the old 30.
+    #[test]
+    fn steady_network_keeps_little_buffered() {
+        let mut p = Playout::new(PlayoutConfig::default());
+        let mut sim = Sim::new();
+        let mut out = vec![0.0; FRAME_VALUES];
+        for _ in 0..2 {
+            sim.push(&mut p, 0);
+        }
+        for _ in 0..3000 {
+            sim.push(&mut p, 0);
+            p.pull(&mut out);
+        }
+        let s = p.stats();
+        assert_eq!(s.underruns, 0, "{s:?}");
+        assert!(s.target_ms < 26.0, "{s:?}");
+        assert!(s.fill_ms < 30.0, "{s:?}");
+    }
+
+    /// Packets arriving up to 15 ms late: the target grows to cover it and nothing underruns.
+    #[test]
+    fn jittery_network_gets_a_bigger_buffer() {
+        let mut p = Playout::new(PlayoutConfig::default());
+        let mut sim = Sim::new();
+        let mut out = vec![0.0; FRAME_VALUES];
+        for _ in 0..2 {
+            sim.push(&mut p, 0);
+        }
+        for i in 0..3000u64 {
+            // Every 7th packet is 15 ms late; the pull schedule stays steady.
+            let late = if i % 7 == 3 { 15 } else { 0 };
+            sim.push(&mut p, late);
+            p.pull(&mut out);
+        }
+        let s = p.stats();
+        assert!(s.jitter_ms >= 14.0, "{s:?}");
+        assert!(s.target_ms >= 30.0, "{s:?}");
+        assert!(s.underruns <= 2, "{s:?}");
+    }
+
+    /// Smooth mode keeps at least 60 ms buffered on the same steady network, and going back to low delay
+    /// brings the buffer down again without a dropout.
+    #[test]
+    fn smooth_mode_keeps_more_and_switches_back() {
+        let mut p = Playout::new(PlayoutConfig::default());
+        let mut sim = Sim::new();
+        let mut out = vec![0.0; FRAME_VALUES];
+        p.set_smooth(true);
+        for _ in 0..2 {
+            sim.push(&mut p, 0);
+        }
+        for i in 0..6000u64 {
+            sim.push(&mut p, 0);
+            // The buffer can only grow when more arrives than is played: skip a few pulls, as a
+            // device does while the buffer fills up after a switch.
+            if i % 10 != 0 || i > 1000 {
+                p.pull(&mut out);
+            }
+        }
+        let s = p.stats();
+        assert!(s.target_ms >= 60.0, "{s:?}");
+        assert!(s.fill_ms >= 50.0, "{s:?}");
+        p.set_smooth(false);
+        for _ in 0..6000 {
+            sim.push(&mut p, 0);
+            p.pull(&mut out);
+        }
+        let s = p.stats();
+        assert!(s.target_ms < 26.0, "{s:?}");
+        assert!(s.fill_ms < 35.0, "{s:?}");
+        assert_eq!(s.underruns, 0, "{s:?}");
     }
 
     /// Simulate a sender clock 200 ppm faster than the receiver: fill must stay bounded
@@ -211,17 +456,22 @@ mod tests {
     #[test]
     fn drift_is_absorbed_without_glitches() {
         let mut p = Playout::new(PlayoutConfig::default());
+        let t0 = Instant::now();
         let drift = 1.0002_f64;
-        let blocks = 60_000; // 10 minutes of 10 ms blocks
+        let blocks = 60_000u64; // 10 minutes of 10 ms blocks
         let mut acc = 0.0f64;
+        let mut sent = 0u64;
         let mut out = vec![0.0; FRAME_VALUES];
-        for _ in 0..4 {
-            p.push(&ramp_block());
+        for _ in 0..3 {
+            p.push_at(&ramp_block(), t0);
         }
-        for _ in 0..blocks {
+        for b in 0..blocks {
             acc += drift;
             while acc >= 1.0 {
-                p.push(&ramp_block());
+                sent += 1;
+                // The sender's packets arrive on its own (faster) clock.
+                let at = t0 + Duration::from_secs_f64(sent as f64 * 0.010 / drift);
+                p.push_at(&ramp_block(), at.max(t0 + Duration::from_millis(b * 10)));
                 acc -= 1.0;
             }
             p.pull(&mut out);
@@ -229,28 +479,32 @@ mod tests {
         let s = p.stats();
         assert_eq!(s.underruns, 0, "{s:?}");
         assert_eq!(s.overruns, 0, "{s:?}");
-        assert!(s.fill_ms > 10.0 && s.fill_ms < 80.0, "{s:?}");
+        assert!(s.fill_ms > 8.0 && s.fill_ms < 80.0, "{s:?}");
     }
 
     #[test]
     fn drift_other_direction() {
         let mut p = Playout::new(PlayoutConfig::default());
+        let t0 = Instant::now();
         let drift = 0.9998_f64;
         let mut acc = 0.0f64;
+        let mut sent = 0u64;
         let mut out = vec![0.0; FRAME_VALUES];
-        for _ in 0..4 {
-            p.push(&ramp_block());
+        for _ in 0..3 {
+            p.push_at(&ramp_block(), t0);
         }
-        for _ in 0..60_000 {
+        for b in 0..60_000u64 {
             acc += drift;
             while acc >= 1.0 {
-                p.push(&ramp_block());
+                sent += 1;
+                let at = t0 + Duration::from_secs_f64(sent as f64 * 0.010 / drift);
+                p.push_at(&ramp_block(), at.max(t0 + Duration::from_millis(b * 10)));
                 acc -= 1.0;
             }
             p.pull(&mut out);
         }
         let s = p.stats();
         assert_eq!(s.underruns, 0, "{s:?}");
-        assert!(s.fill_ms > 10.0, "{s:?}");
+        assert!(s.fill_ms > 8.0, "{s:?}");
     }
 }

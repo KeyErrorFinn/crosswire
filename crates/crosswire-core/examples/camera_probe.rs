@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crosswire_core::camera;
+use crosswire_core::device::DeviceSlot;
 
 fn main() -> anyhow::Result<()> {
     let a: Vec<u32> = std::env::args().skip(1).filter_map(|v| v.parse().ok()).collect();
@@ -34,7 +35,7 @@ fn main() -> anyhow::Result<()> {
     let e2 = err.clone();
     let start = Instant::now();
     let _cam = camera::spawn_camera(
-        chosen,
+        DeviceSlot::new(chosen),
         w,
         h,
         fps,
@@ -56,6 +57,7 @@ fn main() -> anyhow::Result<()> {
             let (mn, mx) = luma.iter().fold((255u8, 0u8), |(a, b), &x| (a.min(x), b.max(x)));
             *c2.lock().unwrap() = (u / cnt, v / cnt, mn as f64, mx as f64);
         },
+        |w| eprintln!("camera warning: {w}"),
         move |e| *e2.lock().unwrap() = Some(format!("{e:#}")),
     );
     std::thread::sleep(Duration::from_secs(4));
