@@ -261,14 +261,6 @@ Start with [good first issues](https://github.com/KeyErrorFinn/crosswire/labels/
 [research findings](https://github.com/KeyErrorFinn/crosswire/labels/research). Questions and ideas go in
 [Discussions](https://github.com/KeyErrorFinn/crosswire/discussions).
 
-The most useful things are the ones that need hardware or set-ups the maintainer doesn't have:
-
-- Run it on **Windows 10** and say what works.
-- Try the phone app on a **physical phone** with a real camera and Bluetooth headset, and report delay and drops.
-- Try it with other **virtual audio cables** and other **hypervisors** (VMware, VirtualBox, Parallels) or remote-desktop
-  products, and say how pairing and discovery behave.
-- Measure **end-to-end delay** on your network and share the numbers with your set-up.
-
 ## Contributing
 
 Small fixes, original art and documented research are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md), the

@@ -29,8 +29,8 @@ placeholder.
      nothing is dropped.
    - A feature made of parts names every part, one bullet or sub-bullet each.
 4. **`## Validation`** (one short paragraph): which hosted checks passed, that digests were checked and the packages
-   inspected, what was tried by hand, and a link to `docs/releases/X.Y.Z-validation.md`. State limits accurately: a
-   physical phone, Windows 10, and other networks are named as not tested when they were not.
+   inspected, what was tried by hand, and a link to `docs/releases/X.Y.Z-validation.md`. Say only what was checked:
+   don't list what was not tested here or in the README (the maintainer keeps track of that separately).
 5. Closing line: `Full list of changes: [CHANGELOG.md](https://github.com/KeyErrorFinn/crosswire/blob/vX.Y.Z/CHANGELOG.md).`
 
 Keep private paths, review prompts and personal data out. Assets attached to every release: the installer, the APK,
