@@ -30,6 +30,8 @@ that changes what people see.
 - **Camera off lets go of the camera.** A muted webcam closes the camera (its light goes out) and sends black, so
   another connection or app can use it.
 - The status pill no longer covers the name in a narrow window.
+- When the other PC presses Stop, this one now always ends the session too; before, it sometimes took it for a
+  dropped connection and waited to reconnect.
 
 ## 0.5.0 - 2026-12-21
 

@@ -2355,6 +2355,21 @@ async fn run_media_inner(
                         if *stop_rx.borrow() {
                             if !crash.load(Ordering::SeqCst) {
                                 let _ = ctrl.send(&Message::Bye).await;
+                                // The connection may have ended because the peer is leaving, and its goodbye can
+                                // still be on the way (or here, unread: `select!` picks among ready branches at
+                                // random). Listen for it briefly, so a Stop on the other side is not taken for a
+                                // dropped connection that this side would wait to reconnect.
+                                let until = tokio::time::Instant::now() + Duration::from_millis(500);
+                                while let Ok(m) = tokio::time::timeout_at(until, ctrl.recv()).await {
+                                    match m {
+                                        Ok(Message::Bye) => {
+                                            peer_bye.store(true, Ordering::SeqCst);
+                                            break;
+                                        }
+                                        Ok(_) => {}
+                                        Err(_) => break,
+                                    }
+                                }
                             }
                             ctrl.shutdown().await;
                             break;
