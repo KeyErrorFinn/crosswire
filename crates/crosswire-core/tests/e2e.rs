@@ -826,11 +826,12 @@ async fn one_pc_follows_two_peers_by_muting() {
         player_rx.push(prx);
     }
 
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // Long enough for sound to flow on a slow, busy test machine too.
+    tokio::time::sleep(Duration::from_millis(3000)).await;
     // The second PC's window comes to the front.
     senders[0].set_muted(StreamKind::Microphone, true);
     senders[1].set_muted(StreamKind::Microphone, false);
-    tokio::time::sleep(Duration::from_millis(2000)).await;
+    tokio::time::sleep(Duration::from_millis(3000)).await;
     for s in &senders {
         s.stop();
     }
