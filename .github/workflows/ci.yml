@@ -1,5 +1,6 @@
 # Checks every pull request and every push to master: Rust formatting, lints and tests; the phone page against the real
-# PC code in a headless browser; the Android app; the installer's pieces; and the repository rules that a machine can
+# PC code in a headless browser; the Android app; the installer's pieces and the built app's page
+# under its security policy; and the repository rules that a machine can
 # check (docs/RULES.md).
 name: CI
 
@@ -62,6 +63,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'phone stress test failed' }
 
   installer:
+    # Keep the name: branch protection asks for it.
     name: Windows (release build, installer)
     runs-on: windows-latest
     steps:
@@ -82,6 +84,14 @@ jobs:
           if ($exe.Length -lt 2MB) { throw "Installer is suspiciously small ($($exe.Length) bytes)" }
           if (-not (Test-Path target/release/crosswire_vcam.dll)) { throw 'crosswire_vcam.dll was not built' }
           $exe | Select-Object Name, Length
+      - name: Build the same source again with the browser's debugging port on (not shipped)
+        # Only for the check below: one extra browser argument, otherwise identical.
+        shell: pwsh
+        run: |
+          npx --yes "@tauri-apps/cli@2" build --no-bundle --config src-tauri/smoke.conf.json
+          if ($LASTEXITCODE -ne 0) { throw 'smoke build failed' }
+      - name: Start it and check its page under the security policy
+        run: node scripts/smoke-app.mjs target/release/crosswire.exe
 
   android:
     name: Android (build, lint)
@@ -109,3 +119,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Files, personal details and versions (docs/RULES.md)
         run: python3 scripts/check-rules.py
+      - name: The security policies allow what the pages use
+        run: python3 scripts/check-csp.py
+      - name: The pages' scripts parse
+        run: for f in ui/*.js phone-web/*.js scripts/*.mjs; do node --check "$f"; done
