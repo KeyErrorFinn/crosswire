@@ -152,11 +152,11 @@ async fn main() -> anyhow::Result<()> {
         tokio::select! {
             ev = rx.recv() => match ev {
                 Some(SessionEvent::Stats(s)) if s.kind == StreamKind::Camera => println!(
-                    "[{:?} {:?}] {}x{}  {:>4.1} fps  {:>7.1} kbps  frames {}  lost {}  delay {:.0} ms",
-                    s.kind, s.role, s.width, s.height, s.fps, s.kbps, s.packets, s.lost, s.buffer_ms),
+                    "[{:?} {:?}] {}x{}  {:>4.1} fps  {:>7.1} kbps  frames {}  lost {}  delay {:.0} ms  whole delay {:.0} ms",
+                    s.kind, s.role, s.width, s.height, s.fps, s.kbps, s.packets, s.lost, s.buffer_ms, s.delay_ms.unwrap_or(0.0)),
                 Some(SessionEvent::Stats(s)) => println!(
-                    "[{:?} {:?}] level {:>4.0}%  {:>6.1} kbps  pkts {}  lost {}  buffer {:>5.1} ms  under/over {}/{}",
-                    s.kind, s.role, s.level * 100.0, s.kbps, s.packets, s.lost, s.buffer_ms, s.underruns, s.overruns),
+                    "[{:?} {:?}] level {:>4.0}%  {:>6.1} kbps  pkts {}  lost {}  buffer {:>5.1} ms  under/over {}/{}  whole delay {:.0} ms",
+                    s.kind, s.role, s.level * 100.0, s.kbps, s.packets, s.lost, s.buffer_ms, s.underruns, s.overruns, s.delay_ms.unwrap_or(0.0)),
                 Some(SessionEvent::Preview { .. }) => {}
                 Some(SessionEvent::PhoneListening { port, code, addrs, url, .. }) => {
                     println!("Waiting for the phone on port {port}, addresses {addrs:?}

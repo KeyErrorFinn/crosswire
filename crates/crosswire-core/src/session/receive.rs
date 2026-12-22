@@ -10,7 +10,7 @@ use tracing::debug;
 
 use crate::audio;
 use crate::codec::{AudioDecoder, FRAME_SAMPLES, FRAME_VALUES};
-use crate::jitter::Playout;
+use crate::jitter::{JitterMeter, Playout};
 use crate::transport::RxPacket;
 use crate::video::{VideoDecoder, VideoSink};
 use crate::wire::StreamKind;
@@ -140,65 +140,77 @@ pub(super) fn start_audio(s: StreamSetup) -> Result<Started> {
     })
 }
 
-/// Smooths video presentation: frames are shown at `arrival-of-first + delay + (rtp time delta)`.
-/// Late frames push the schedule back (growing the delay up to `MAX_DELAY`), and a schedule that has
-/// drifted too far ahead is reset.
+/// When to show a decoded frame (see [`VideoPacer::plan`]).
+#[derive(Debug, PartialEq)]
+enum Plan {
+    Wait(Duration),
+    Late,
+}
+
+/// Smooths video presentation: frames are shown at the cadence the camera produced them, as soon as the arrival
+/// jitter seen lately allows. The delay is measured from each frame's arrival, not from the frame before it, so
+/// whatever a hiccup added (a stall, the phone changing cameras) goes away again within a second or so. That matters
+/// beyond the picture: lip sync holds the microphone back to match it.
+#[derive(Default)]
 struct VideoPacer {
+    /// A media time and when it is due.
     base: Option<(u64, Instant)>,
-    /// Delay the schedule aims for ([`Self::TARGET_DELAY`], or [`Self::SMOOTH_DELAY`] in smooth mode).
-    target: Duration,
+    arrivals: JitterMeter,
+    /// Decoding time, in seconds: rises at once, falls slowly.
+    decoding: f64,
+    smooth: bool,
 }
 
 impl VideoPacer {
-    const TARGET_DELAY: Duration = Duration::from_millis(50);
-    /// Smooth mode: enough to hide the pauses of a busy Wi-Fi network.
-    const SMOOTH_DELAY: Duration = Duration::from_millis(120);
-    const MAX_DELAY: Duration = Duration::from_millis(250);
+    /// Jitter that is always allowed for, and the most that is, in seconds.
+    const LEAST: f64 = 0.010;
+    const MOST: f64 = 0.080;
+    /// The same in smooth mode: enough to hide the pauses of a busy Wi-Fi network.
+    const SMOOTH: f64 = 0.110;
+    /// On top of the jitter and the decoding time.
+    const MARGIN: f64 = 0.008;
+    /// A schedule this much too late is not corrected gradually but started again.
+    const RESTART: f64 = 0.100;
 
-    fn new() -> Self {
-        Self {
-            base: None,
-            target: Self::TARGET_DELAY,
+    /// Plan the frame with RTP time `media_time` (90 kHz) that arrived at `arrived` and is decoded `now`.
+    fn plan(&mut self, media_time: u64, arrived: Instant, decoding: Duration, now: Instant) -> Plan {
+        self.decoding = decoding.as_secs_f64().max(self.decoding * 0.98);
+        let lateness = self.arrivals.note(arrived, media_time as f64 / 90_000.0);
+        let (lo, hi) = self.arrivals.range().unwrap_or((lateness, lateness));
+        let (least, most) = if self.smooth {
+            (Self::SMOOTH, Self::SMOOTH)
+        } else {
+            (Self::LEAST, Self::MOST)
+        };
+        // Late enough for the latest frames of the last few seconds; an early one has to wait longer.
+        let latest = lo + (hi - lo).clamp(least, most);
+        let wanted = (latest - lateness).max(0.0) + Self::MARGIN + self.decoding;
+        let restart = arrived + Duration::from_secs_f64(wanted);
+
+        let mut due = match self.base {
+            Some((t0, base)) if media_time >= t0 => base + Duration::from_micros((media_time - t0) * 100 / 9),
+            _ => restart,
+        };
+        let planned = due.saturating_duration_since(arrived).as_secs_f64();
+        let excess = planned - wanted;
+        if excess > Self::RESTART {
+            due = restart;
+        } else if excess > 0.0 {
+            due -= Duration::from_secs_f64((excess / 8.0).min(0.008));
+        } else {
+            due += Duration::from_secs_f64((-excess / 8.0).min(0.004));
+        }
+        self.base = Some((media_time, due));
+        match due.checked_duration_since(now) {
+            Some(wait) => Plan::Wait(wait),
+            None => Plan::Late,
         }
     }
 
-    /// Low delay or smooth (see [`Tuning::smooth`]); the schedule drifts to the new target by itself.
-    fn set_smooth(&mut self, smooth: bool) {
-        self.target = if smooth { Self::SMOOTH_DELAY } else { Self::TARGET_DELAY };
-    }
-
-    /// Forget the schedule (the next frame is scheduled afresh).
-    fn reset(&mut self) {
-        self.base = None;
-    }
-
-    /// How long to wait before showing the frame with RTP time `media_time` (90 kHz); None = now.
-    fn wait_for(&mut self, media_time: u64) -> Option<Duration> {
-        let now = Instant::now();
-        let target = self.target;
-        let (t0, base) = *self.base.get_or_insert((media_time, now + target));
-        let offset = Duration::from_micros(media_time.saturating_sub(t0) * 100 / 9);
-        let due = base + offset;
-        if due <= now {
-            // Late: shift the whole schedule so following frames keep their spacing.
-            let late = now - due;
-            if late > Duration::from_millis(5) {
-                self.base = Some((t0, base + late.min(Self::MAX_DELAY)));
-            }
-            None
-        } else if due - now > Self::MAX_DELAY {
-            // Far ahead (sender clock jump / long stall): restart the schedule here.
-            self.base = Some((media_time, now + target));
-            Some(target)
-        } else {
-            let wait = due - now;
-            // Running ahead of the target: let the schedule drift back so a burst of lateness long ago
-            // does not leave the picture permanently delayed.
-            if wait > target {
-                let pull = (wait - target).min(Duration::from_millis(2));
-                self.base = Some((t0, base - pull));
-            }
-            Some(wait)
+    /// The late frame just planned is shown at `now`: the following ones keep their distance to it.
+    fn shown_late(&mut self, now: Instant) {
+        if let Some((_, due)) = &mut self.base {
+            *due = now;
         }
     }
 }
@@ -206,10 +218,9 @@ impl VideoPacer {
 /// Video is decoded on its own thread so a slow decode/preview can never delay audio packets
 /// (which share the dispatch task).
 ///
-/// Latency is bounded: when the thread falls behind (slow decode, a preview that can't keep up, a
-/// burst after a Wi-Fi stall) it still decodes every queued frame - H.264 needs them as references -
-/// but skips pacing and showing all but the newest, so the picture jumps to "now" instead of
-/// replaying a backlog. If frames had to be dropped it asks the sender for a keyframe.
+/// Latency is bounded: when frames are late and newer ones are already waiting (slow decode, a preview
+/// that can't keep up, a burst after a Wi-Fi stall) it still decodes every one - H.264 needs them as
+/// references - but shows only the newest, so the picture jumps to "now" instead of replaying a backlog. If frames had to be dropped it asks the sender for a keyframe.
 pub(super) struct RxVideo {
     tx: std::sync::mpsc::SyncSender<(RxPacket, Instant)>,
     pending: Arc<AtomicUsize>,
@@ -220,8 +231,6 @@ pub(super) struct RxVideo {
 }
 
 impl RxVideo {
-    /// More frames than this waiting means we are behind: skip showing the older ones.
-    const BEHIND: usize = 2;
     /// Frames queued before new ones are dropped (a keyframe is requested then).
     const QUEUE: usize = 12;
     /// Even while catching up, show a frame at least this often.
@@ -249,21 +258,20 @@ impl RxVideo {
                         return;
                     }
                 };
-                let mut pacer = VideoPacer::new();
+                let mut pacer = VideoPacer::default();
                 let mut last_shown = Instant::now();
                 while let Ok((p, arrived)) = rx.recv() {
-                    pacer.set_smooth(tuning.smooth.load(Ordering::Relaxed));
-                    let behind = pending_thread.fetch_sub(1, Ordering::Relaxed) > Self::BEHIND + 1;
+                    pacer.smooth = tuning.smooth.load(Ordering::Relaxed);
+                    let newer_waiting = pending_thread.fetch_sub(1, Ordering::Relaxed) > 1;
+                    let started = Instant::now();
                     match dec.decode(&p.data) {
                         Ok(Some(f)) => {
-                            if behind && last_shown.elapsed() < Self::CATCH_UP_SHOW {
-                                continue; // decoded (reference kept), but not worth showing
-                            }
-                            if behind {
-                                pacer.reset(); // jump to the present; pace again once caught up
-                            } else if let Some(wait) = pacer.wait_for(p.media_time) {
-                                // Show frames at the cadence the camera produced them, not as they arrive.
-                                std::thread::sleep(wait);
+                            let now = Instant::now();
+                            match pacer.plan(p.media_time, arrived, now - started, now) {
+                                Plan::Wait(wait) => std::thread::sleep(wait),
+                                // Decoded (the next ones refer to it), but not worth showing.
+                                Plan::Late if newer_waiting && last_shown.elapsed() < Self::CATCH_UP_SHOW => continue,
+                                Plan::Late => pacer.shown_late(now),
                             }
                             c.set_size(f.width, f.height);
                             sink.write(&f);
@@ -379,46 +387,86 @@ impl RxPipeline {
 mod tests {
     use super::*;
 
-    #[test]
-    fn pacer_delay_does_not_ratchet_up_forever() {
-        let mut p = VideoPacer::new();
-        p.wait_for(0);
-        // Push the schedule well past the target (as a run of late frames would).
-        p.base = p.base.map(|(t, b)| (t, b + Duration::from_millis(200)));
-        // Frames now arrive exactly on the camera's cadence; the excess delay must melt away.
-        let start = Instant::now();
-        let mut last = Duration::MAX;
-        for i in 1..=120u64 {
-            let due = Duration::from_micros(i * 3000 * 100 / 9);
-            if let Some(sleep) = start
-                .checked_add(due)
-                .and_then(|d| d.checked_duration_since(Instant::now()))
-            {
-                std::thread::sleep(sleep);
+    const FRAME: u64 = 3000; // 30 fps at 90 kHz
+    const DECODING: Duration = Duration::from_millis(3);
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    /// Feed frame `i`, arriving `late` after its regular moment. Returns arrival to display.
+    fn feed(p: &mut VideoPacer, start: Instant, i: u64, late: Duration) -> Duration {
+        let arrived = start + Duration::from_micros(i * FRAME * 100 / 9) + late;
+        let now = arrived + DECODING;
+        match p.plan(i * FRAME, arrived, DECODING, now) {
+            Plan::Wait(wait) => DECODING + wait,
+            Plan::Late => {
+                p.shown_late(now);
+                DECODING
             }
-            last = p.wait_for(i * 3000).unwrap_or_default();
         }
-        assert!(last < Duration::from_millis(90), "still {last:?} behind after 4 s");
     }
 
     #[test]
-    fn pacer_smooths_bursts_and_recovers_from_lateness() {
-        let mut p = VideoPacer::new();
-        // First frame is scheduled at the target delay.
-        let w0 = p.wait_for(0).unwrap();
-        assert!(
-            w0 >= Duration::from_millis(40) && w0 <= Duration::from_millis(50),
-            "{w0:?}"
-        );
-        // A burst: frames 33 ms apart in RTP time arriving back to back are spaced out.
-        let w1 = p.wait_for(3000).unwrap(); // +33.3 ms
-        let w2 = p.wait_for(6000).unwrap(); // +66.6 ms
-        assert!(w2 > w1 + Duration::from_millis(25), "{w1:?} {w2:?}");
-        // A frame whose time is far in the past of the schedule is shown immediately.
-        std::thread::sleep(Duration::from_millis(200));
-        assert!(p.wait_for(9000).is_none());
-        // A big forward jump of the sender clock restarts the schedule instead of waiting seconds.
-        let w = p.wait_for(90_000 * 30).unwrap();
-        assert!(w <= Duration::from_millis(250), "{w:?}");
+    fn a_steady_picture_is_shown_almost_at_once() {
+        let (mut p, start) = (VideoPacer::default(), Instant::now());
+        let delay = (0..60).map(|i| feed(&mut p, start, i, ms(0))).last().unwrap();
+        assert!(delay < ms(30), "{delay:?}");
+        p.smooth = true;
+        let delay = (60..240).map(|i| feed(&mut p, start, i, ms(0))).last().unwrap();
+        assert!(delay > ms(110) && delay < ms(135), "smooth: {delay:?}");
+    }
+
+    #[test]
+    fn delay_from_a_hiccup_goes_away() {
+        let (mut p, start) = (VideoPacer::default(), Instant::now());
+        for i in 0..60 {
+            feed(&mut p, start, i, ms(0));
+        }
+        // A frame 90 ms late moves the schedule; then all is regular again.
+        feed(&mut p, start, 60, ms(90));
+        let after: Vec<_> = (61..241).map(|i| feed(&mut p, start, i, ms(0))).collect();
+        assert!(after[..60].iter().all(|d| *d < ms(130)), "{after:?}");
+        assert!(*after.last().unwrap() < ms(30), "{:?} six seconds later", after.last());
+    }
+
+    #[test]
+    fn a_change_of_camera_does_not_leave_the_picture_late() {
+        // The phone sends nothing for 700 ms, and its new camera's clock is a little off, either way.
+        for offset in [-150i64, 0, 150, 60_000] {
+            let (mut p, start) = (VideoPacer::default(), Instant::now());
+            for i in 0..60 {
+                feed(&mut p, start, i, ms(0));
+            }
+            let mut last = Duration::MAX;
+            for i in 81..261u64 {
+                let arrived = start + Duration::from_micros(i * FRAME * 100 / 9);
+                let media = (i * FRAME) as i64 + offset * 90;
+                last = match p.plan(media as u64, arrived, DECODING, arrived + DECODING) {
+                    Plan::Wait(wait) => DECODING + wait,
+                    Plan::Late => {
+                        p.shown_late(arrived + DECODING);
+                        DECODING
+                    }
+                };
+                assert!(last < ms(230), "offset {offset}: {last:?}");
+            }
+            assert!(last < ms(35), "offset {offset}: still {last:?}");
+        }
+    }
+
+    #[test]
+    fn uneven_arrival_is_evened_out() {
+        let (mut p, start) = (VideoPacer::default(), Instant::now());
+        let mut shown = Vec::new();
+        for i in 0..300u64 {
+            let late = ms(i * 7 % 30);
+            let delay = feed(&mut p, start, i, late);
+            shown.push(Duration::from_micros(i * FRAME * 100 / 9) + late + delay);
+        }
+        for w in shown[150..].windows(2) {
+            let step = w[1] - w[0];
+            assert!(step > ms(28) && step < ms(39), "frames {step:?} apart");
+        }
     }
 }

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/crosswire-core", "src-tauri", "crates/crosswire-vcam"]
 
 [workspace.package]
-version = "0.6.1"
+version = "0.6.2"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/KeyErrorFinn/crosswire"

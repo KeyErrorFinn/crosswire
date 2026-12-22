@@ -302,9 +302,7 @@ async function startSession(hosts, port, code) {
   }
 
   if (tracks.video) {
-    $('selfView').srcObject = new MediaStream([tracks.video]);
-    $('selfView').hidden = false;
-    $('selfView').play().catch(() => {});
+    showSelf(tracks.video);
   }
 
   const offer = await pc.createOffer();
@@ -413,6 +411,15 @@ function setCtl(id, off, iconOn, iconOff, labelOn, labelOff) {
   b.querySelector('span:last-child').textContent = off ? labelOff : labelOn;
 }
 
+/** The phone's own picture. A new source pauses the element, so it has to be played again each time. */
+function showSelf(track) {
+  const view = $('selfView');
+  view.srcObject = new MediaStream([track]);
+  view.classList.toggle('mirror', $('facing').value === 'user');
+  view.hidden = false;
+  view.play().catch(() => {});
+}
+
 function showLive(s) {
   const has = (kind, role) => s.active.some((i) => i.kind === kind && i.role === role);
   const video = s.tracks.video;
@@ -428,10 +435,7 @@ function showLive(s) {
   $('camOff').hidden = true;
   $('stage').classList.toggle('has-video', !!video);
   if (video) {
-    $('selfView').srcObject = new MediaStream([video]);
-    $('selfView').classList.toggle('mirror', $('facing').value === 'user');
-    $('selfView').hidden = false;
-    $('selfView').play().catch(() => {});
+    showSelf(video);
   }
   updateTorch(s);
   $('liveTime').textContent = '0:00';
@@ -525,6 +529,9 @@ $('torchBtn').onclick = async () => {
     $('torchBtn').querySelector('span:last-child').textContent = s.torch ? 'Light on' : 'Light';
   } catch { log('This camera has no light.', 'warn'); }
 };
+async function openCamera(facing) {
+  return (await navigator.mediaDevices.getUserMedia({ video: videoConstraints(facing) })).getVideoTracks()[0];
+}
 $('flipBtn').onclick = async () => {
   const s = session;
   const old = s?.tracks.video;
@@ -533,19 +540,27 @@ $('flipBtn').onclick = async () => {
   $('flipBtn').disabled = true;
   try {
     old.stop(); // many phones can only open one camera at a time
-    const fresh = (await navigator.mediaDevices.getUserMedia({ video: videoConstraints(facing) })).getVideoTracks()[0];
+    let now = facing;
+    let fresh;
+    try {
+      fresh = await openCamera(facing);
+    } catch (e) {
+      log(`Could not switch camera (${e.name || e}).`, 'warn');
+      now = $('facing').value; // the old one is closed by now: open it again
+      fresh = await openCamera(now);
+    }
+    if (session !== s) { fresh.stop(); return; } // stopped in the meantime
     fresh.enabled = old.enabled;
     const sender = s.pc.getSenders().find((x) => x.track === old || x.track?.kind === 'video');
     await sender?.replaceTrack(fresh);
     s.stream?.removeTrack(old);
     s.stream?.addTrack(fresh);
     s.tracks.video = fresh;
-    setFacing(facing);
-    $('selfView').srcObject = new MediaStream([fresh]);
-    $('selfView').classList.toggle('mirror', facing === 'user');
+    setFacing(now);
+    showSelf(fresh);
     updateTorch(s);
   } catch (e) {
-    log(`Could not switch camera (${e.name || e}).`, 'warn');
+    log(`The camera did not start again (${e.name || e}). Stop and connect again.`, 'warn');
   } finally {
     $('flipBtn').disabled = false;
   }

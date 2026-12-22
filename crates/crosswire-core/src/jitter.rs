@@ -4,7 +4,9 @@
 //! fixed-size blocks. The buffer keeps its fill level near a target by gently
 //! resampling (linear interpolation, at most +/-0.5 % speed change), which is far
 //! below the audible threshold but enough to absorb real-world crystal drift
-//! (tens to hundreds of ppm) without ever stalling.
+//! (tens to hundreds of ppm) without ever stalling. Sound that piled up (after a stall
+//! somewhere) would take half a minute to melt that way and be heard as delay, so it is
+//! left out wherever the sound is quiet, and otherwise played up to 1.5 % faster.
 //!
 //! The target adapts: it is what the device's block, one packet and the jitter actually
 //! seen on the network need, plus a small margin, so a steady LAN keeps only about 20 ms
@@ -61,15 +63,19 @@ const UNDERRUN_BOOST_MS: f64 = 8.0;
 /// Enough to ride out the pauses of a busy Wi-Fi network or a VM that is short of CPU.
 const SMOOTH_FLOOR_MS: f64 = 60.0;
 const SMOOTH_MARGIN_MS: f64 = 15.0;
+/// More than this above the target is a pile-up, not drift: get rid of it quickly.
+const PILE_UP_MS: f64 = 15.0;
+/// Samples below this (about -50 dB) can be left out unheard.
+const QUIET: f32 = 0.003;
 /// Most extra delay [`Playout::set_extra_delay_ms`] accepts.
 pub const MAX_EXTRA_MS: f64 = 300.0;
 /// Changes of the extra delay larger than this are made at once rather than by the slow drift correction.
 const EXTRA_STEP_MS: f64 = 15.0;
 
-/// Arrival-time spread of the pushed audio: how late each block came compared with the
-/// audio clock, as the range (latest minus earliest) over a sliding window.
+/// Arrival-time spread of received media: how late each packet or frame came compared with the
+/// sender's media clock, as the range (latest minus earliest) over a sliding window.
 #[derive(Debug, Default)]
-struct JitterMeter {
+pub(crate) struct JitterMeter {
     start: Option<Instant>,
     /// Audio pushed so far, in seconds.
     audio_s: f64,
@@ -80,10 +86,16 @@ struct JitterMeter {
 
 impl JitterMeter {
     fn on_push(&mut self, now: Instant, frames: usize) {
-        let start = *self.start.get_or_insert(now);
-        // How late this block is against the audio clock (seconds; only differences matter).
-        let lateness = now.duration_since(start).as_secs_f64() - self.audio_s;
+        let media_s = self.audio_s;
         self.audio_s += frames as f64 / SAMPLE_RATE as f64;
+        self.note(now, media_s);
+    }
+
+    /// Something with time `media_s` (seconds on the sender's clock) arrived at `now`. Returns how late it is, in
+    /// seconds; only differences between these values mean anything.
+    pub(crate) fn note(&mut self, now: Instant, media_s: f64) -> f64 {
+        let start = *self.start.get_or_insert(now);
+        let lateness = now.saturating_duration_since(start).as_secs_f64() - media_s;
         let bucket_start = *self.bucket_start.get_or_insert(now);
         if now.duration_since(bucket_start) >= JITTER_BUCKET {
             self.prev = self.cur.take();
@@ -92,18 +104,20 @@ impl JitterMeter {
         let (lo, hi) = self.cur.get_or_insert((lateness, lateness));
         *lo = lo.min(lateness);
         *hi = hi.max(lateness);
+        lateness
+    }
+
+    /// The earliest and latest lateness in the window, in seconds (see [`Self::note`]).
+    pub(crate) fn range(&self) -> Option<(f64, f64)> {
+        let (lo, hi) = self.cur?;
+        Some(match self.prev {
+            Some((plo, phi)) => (lo.min(plo), hi.max(phi)),
+            None => (lo, hi),
+        })
     }
 
     fn jitter_ms(&self) -> f64 {
-        let (mut lo, mut hi) = match self.cur {
-            Some(c) => c,
-            None => return 0.0,
-        };
-        if let Some((plo, phi)) = self.prev {
-            lo = lo.min(plo);
-            hi = hi.max(phi);
-        }
-        (hi - lo) * 1000.0
+        self.range().map_or(0.0, |(lo, hi)| (hi - lo) * 1000.0)
     }
 }
 
@@ -284,8 +298,13 @@ impl Playout {
         self.fill_avg += 0.05 * (fill_now - self.fill_avg);
         let err_ms = Self::frames_to_ms(self.fill_avg - target);
         // Positive error (too much buffered) => consume faster.
-        let desired = 1.0 + (err_ms * 0.0003).clamp(-0.005, 0.005);
+        let fastest = if err_ms > PILE_UP_MS { 0.015 } else { 0.005 };
+        let desired = 1.0 + (err_ms * 0.0003).clamp(-0.005, fastest);
         self.ratio += 0.1 * (desired - self.ratio);
+
+        if err_ms > PILE_UP_MS {
+            self.skip_quiet(n_frames);
+        }
 
         for i in 0..n_frames {
             let idx = self.pos as usize;
@@ -318,6 +337,17 @@ impl Playout {
         if consumed > 0 {
             self.q.drain(..consumed);
             self.pos -= consumed as f64;
+        }
+    }
+
+    /// Leave out up to `most` frames of a pile-up if the sound is quiet there.
+    fn skip_quiet(&mut self, most: usize) {
+        let excess = self.q.len().saturating_sub(self.target as usize + 2);
+        let n = most.min(excess);
+        // One frame more than is left out, so that both ends of the cut are quiet.
+        if n > 0 && self.q.iter().take(n + 1).flatten().all(|v| v.abs() < QUIET) {
+            self.q.drain(..n);
+            self.fill_avg -= n as f64;
         }
     }
 
@@ -450,6 +480,36 @@ mod tests {
         assert!(s.jitter_ms >= 14.0, "{s:?}");
         assert!(s.target_ms >= 30.0, "{s:?}");
         assert!(s.underruns <= 2, "{s:?}");
+    }
+
+    /// Sound that piled up in a stall must not stay as delay: gone in a moment if there is a pause in the speech,
+    /// and within ten seconds even in a steady tone.
+    #[test]
+    fn a_pile_up_goes_away_quickly() {
+        for (level, limit_ms) in [(0.001f32, 300), (0.25, 10_000)] {
+            let mut p = Playout::new(PlayoutConfig::default());
+            let t0 = Instant::now();
+            let block = vec![level; FRAME_VALUES];
+            let mut out = vec![0.0; FRAME_VALUES];
+            for i in 0..500u64 {
+                p.push_at(&block, t0 + Duration::from_millis(i * 10));
+                if i >= 2 {
+                    p.pull(&mut out);
+                }
+            }
+            // The output stops for 100 ms while packets keep coming.
+            for i in 500..510u64 {
+                p.push_at(&block, t0 + Duration::from_millis(i * 10));
+            }
+            assert!(p.stats().fill_ms > 110.0, "{:?}", p.stats());
+            for i in 510..510 + limit_ms / 10 {
+                p.push_at(&block, t0 + Duration::from_millis(i * 10));
+                p.pull(&mut out);
+            }
+            let s = p.stats();
+            assert!(s.fill_ms < s.target_ms + 20.0, "level {level}: {s:?}");
+            assert_eq!((s.underruns, s.overruns), (0, 0), "level {level}: {s:?}");
+        }
     }
 
     /// An extra delay (lip sync) is held at once, without an underrun, and released again.

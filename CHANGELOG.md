@@ -6,6 +6,15 @@ that changes what people see.
 
 ## Unreleased
 
+## 0.6.2 - 2026-12-22
+
+- **Less delay for the microphone and the webcam.** The received picture is shown as soon as the network allows, and
+  delay left over from a hiccup goes away within a second or so; before, it stayed for the whole session, and lip sync
+  held the microphone back by the same amount. Lip sync now only steps in when the webcam is clearly slower.
+- Sound that piled up in a stall no longer takes half a minute to catch up.
+- **Phone, fixed:** after switching between the front and back camera the phone's own picture stayed frozen. If the
+  other camera does not open, the first one comes back.
+
 ## 0.6.1 - 2026-12-22
 
 - **The window grows to fit a session.** When the meters, webcam picture or list of PCs need more height than the

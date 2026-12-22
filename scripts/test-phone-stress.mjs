@@ -1,5 +1,6 @@
 // Connects and stops the phone page several times against ONE running PC listener (cli phone) and checks
-// that every cycle really delivers camera and microphone to the PC (regression: 2nd/3rd connect froze).
+// that every cycle really delivers camera and microphone to the PC (regression: 2nd/3rd connect froze), also after
+// changing the camera, and that the phone's own picture goes on then (regression: it stayed paused).
 // Usage: node scripts/test-phone-stress.mjs <cli.exe> <phone-web dir> <output dir> <msedge.exe>   (exit code 1 on failure)
 import { spawn } from 'node:child_process';
 import http from 'node:http';
@@ -36,7 +37,7 @@ const server = http.createServer((req, res) => {
 // 3. Edge with fake devices
 const profile = path.join(outDir, 'edge-profile');
 fs.rmSync(profile, { recursive: true, force: true });
-const edge = spawn(edgeExe, [`--remote-debugging-port=9444`, `--user-data-dir=${profile}`, '--use-fake-device-for-media-stream',
+const edge = spawn(edgeExe, [`--remote-debugging-port=9444`, `--user-data-dir=${profile}`, '--use-fake-device-for-media-stream=device-count=2',
   '--use-fake-ui-for-media-stream', '--no-first-run', '--autoplay-policy=no-user-gesture-required', '--headless=new', 'about:blank'], { stdio: 'ignore' });
 
 async function targets() {
@@ -72,6 +73,7 @@ try {
   await sleep(1500);
   out.title = await evalJS('document.title');
   out.hostField = await evalJS("document.getElementById('host').value");
+  const withCamera = (process.env.CAM ?? '1') === '1';
   const cycles = Number(process.env.CYCLES || 4);
   out.cycles = [];
   for (let c = 1; c <= cycles; c++) {
@@ -83,17 +85,19 @@ try {
       if (/^Streaming/.test(state) || /^Problem/.test(state)) break;
       await sleep(500);
     }
+    if (withCamera) await evalJS("document.getElementById('flipBtn').click()");
     await sleep(4000);
+    const selfView = !withCamera || await evalJS("(() => { const v = document.getElementById('selfView'); return !v.paused && v.currentTime > 1; })()");
     const seg = cliOut.slice(mark);
     const maxOf = (re) => Math.max(0, ...[...seg.matchAll(re)].map((m) => Number(m[1])));
     const camFrames = maxOf(/\[Camera Play\][^\n]*frames (\d+)/g);
     const micPackets = maxOf(/\[Microphone Play\][^\n]*pkts (\d+)/g);
     const stats = await evalJS("[...document.querySelectorAll('#stats div')].map(d => d.textContent).join(' ; ')");
-    out.cycles.push({ c, state, micPackets, camFrames, stats });
+    out.cycles.push({ c, state, selfView, micPackets, camFrames, stats });
     await evalJS("document.getElementById('stopBtn').click()");
     await sleep(c % 2 ? 300 : 2500); // alternate quick and slow reconnects
   }
-  out.allOk = out.cycles.every((x) => /^Streaming/.test(x.state) && x.micPackets > 100 && x.camFrames > 30);
+  out.allOk = out.cycles.every((x) => /^Streaming/.test(x.state) && x.selfView && x.micPackets > 100 && x.camFrames > 30);
 } catch (e) {
   out.error = String(e && e.stack || e);
 } finally {

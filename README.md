@@ -176,7 +176,7 @@ Send / Receive switch shows its direction: an orange arrow going out for Send, a
   the virtual cable right now, so you can see whether Teams or Zoom really uses it.
 - **Test sound.** A bell button plays two short notes on the other side's speakers or headphones.
 - **Music quality.** Sent sound can be Standard (128 kbit/s), High (256 kbit/s) or Highest (510 kbit/s), for music.
-- **Lip sync.** A received microphone is held back to match a received webcam (up to a quarter of a second).
+- **Lip sync.** A received microphone is held back a little when a received webcam is clearly slower.
 - **Bluetooth warning.** Picking a Bluetooth headset's "Hands-Free" device gets a note: Windows drops the headset to
   phone-call quality while it is in use.
 - **Mini window.** While a session runs, a small bar with the peer, the time, a mute key per stream and Stop appears

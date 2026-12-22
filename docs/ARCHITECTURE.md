@@ -81,8 +81,8 @@ sends and the other plays. Either side can start the connection.
    - `photo`: the phone sends a JPEG in `photo_chunk` messages (at most 48 MB); the app decodes it with WIC, puts it on
      the clipboard (`CF_DIB`) and saves it in Pictures\Crosswire without overwriting (`photo.rs`).
 9. **Lip sync.** With a received microphone and a received webcam, the stats task compares their end-to-end delays and
-   holds the microphone's playout back by the difference (in 10 ms steps, at most 250 ms; `jitter.rs`
-   `set_extra_delay_ms`).
+   holds the microphone's playout back when the webcam is more than 40 ms slower, by the part above that (in 10 ms
+   steps, at most 120 ms; `jitter.rs` `set_extra_delay_ms`). Settings turns it off on the receiving PC.
 10. **Network check and Wake-on-LAN** (`net.rs`). 30 ICMP echoes (`IcmpSendEcho`) give round trip, loss and jitter;
     the adapter type of the route (`GetBestInterface`, `GetIfEntry2`) tells Wi-Fi from a cable. A saved PC remembers
     its MAC address (`SendARP` after a session); waking sends the magic packet to UDP ports 9 and 7 as broadcasts.

@@ -19,8 +19,11 @@ const TICK: Duration = Duration::from_millis(500);
 
 /// Smallest lip-sync change worth making (smaller ones would only add clicks).
 const LIP_SYNC_STEP_MS: f32 = 10.0;
+/// Sound this far ahead of the picture is not noticed (broadcasting allows 45 ms, ITU-R BT.1359), while every
+/// millisecond the microphone is held back is felt in a conversation. So this much is left as it is.
+const LIP_SYNC_LEAD_MS: f32 = 40.0;
 /// Most the received microphone is held back for lip sync.
-const LIP_SYNC_MAX_MS: f32 = 250.0;
+const LIP_SYNC_MAX_MS: f32 = 120.0;
 
 /// One running stream, as the statistics see it.
 pub(super) struct Running {
@@ -217,10 +220,10 @@ fn sync_lips(mic: &mut Playout, on: bool, mic_total: Option<f32>, cam_total: Opt
     }
 }
 
-/// Extra microphone delay that lines it up with the webcam. `mic_total` already includes
+/// Extra microphone delay that keeps it from being noticeably ahead of the webcam. `mic_total` already includes
 /// `current_extra`, so take that out first.
 fn lip_sync_extra(mic_total: f32, cam_total: f32, current_extra: f32) -> f32 {
-    (cam_total - (mic_total - current_extra)).clamp(0.0, LIP_SYNC_MAX_MS)
+    (cam_total - LIP_SYNC_LEAD_MS - (mic_total - current_extra)).clamp(0.0, LIP_SYNC_MAX_MS)
 }
 
 #[cfg(test)]
@@ -242,10 +245,12 @@ mod tests {
 
     #[test]
     fn lip_sync_matches_the_webcam_within_limits() {
-        // Mic 80 ms, webcam 200 ms: hold the mic back 120 ms.
-        assert_eq!(lip_sync_extra(80.0, 200.0, 0.0), 120.0);
-        // Already held back 120 ms (mic now reads 200 ms): stay there.
-        assert_eq!(lip_sync_extra(200.0, 200.0, 120.0), 120.0);
+        // Mic 80 ms, webcam 200 ms: hold the mic back 80 ms, which leaves it 40 ms ahead.
+        assert_eq!(lip_sync_extra(80.0, 200.0, 0.0), 80.0);
+        // Already held back 80 ms (mic now reads 160 ms): stay there.
+        assert_eq!(lip_sync_extra(160.0, 200.0, 80.0), 80.0);
+        // A usual webcam on a good network is close enough by itself.
+        assert_eq!(lip_sync_extra(30.0, 60.0, 0.0), 0.0);
         // Webcam faster than the mic: nothing to do (audio can't be sped up).
         assert_eq!(lip_sync_extra(150.0, 60.0, 0.0), 0.0);
         // Never more than the limit.
