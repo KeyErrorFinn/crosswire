@@ -11,7 +11,8 @@ Releases are built by CI from an immutable tag and published by hand after check
 3. Refresh `Cargo.lock` (`cargo check`), regenerate `docs/THIRD_PARTY_LICENSES.md` if dependencies changed, look for
    known vulnerabilities (`cargo audit`) and update [DEPENDENCY_REVIEW.md](../DEPENDENCY_REVIEW.md), and run the checks
    from [CONTRIBUTING](../../CONTRIBUTING.md#checking-your-change).
-4. Write `docs/releases/X.Y.Z-validation.md`: what was tested, on what, and what was not.
+4. Write `docs/releases/X.Y.Z-validation.md`: what was tested, and on what. Leave out what was not
+   ([RULES](../RULES.md#honest-about-what-is-known)).
 5. Push to `master`, wait for CI to pass, then tag: `git tag -a vX.Y.Z -m "Crosswire X.Y.Z" && git push origin vX.Y.Z`.
 
 ## What the workflow does
@@ -29,10 +30,11 @@ unsigned.
 
 - Hosted checks passed for the tag.
 - Download the assets. Check their SHA-256 against `SHA256SUMS.txt` and the digests GitHub shows.
-- Inspect them: no personal path, user name or secret inside (`strings`/a text search of the binaries), the installer
+- Inspect them: no personal path, user name or secret inside (`strings`/a text search of the binaries; GitHub's own
+  `runneradmin` paths from the Opus C library are expected), the installer
   carries `crosswire_vcam.dll` and `THIRD_PARTY_LICENSES.txt`, the APK's signature verifies (`apksigner verify --print-certs`).
 - Install the installer once on a clean Windows 11 machine or VM and the APK on a phone if you can; say in the
-  validation what you did and did not do. Local checks on one PC do not establish other Windows versions, a physical
+  validation what you did. Local checks on one PC do not establish other Windows versions, a physical
   phone's camera, or Wi-Fi power saving.
 
 - Once the repository is public: scan the two packages with VirusTotal and put the section it prints into the

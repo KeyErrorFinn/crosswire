@@ -26,4 +26,7 @@ with a headless browser at a fixed size. No real person, computer, address or ca
 | `phone-live.png` | The phone sending its camera |
 | `phone-sound.png` | The phone as microphone and headphones |
 
+`../social-preview.png` is the picture GitHub shows for links to the repository: `../social-preview.html`, with the logo,
+the app's own font and `pc-live.png`, captured in headless Edge at 1280 x 640.
+
 Add new screenshots the same way and list them here. Keep each under 1 MB (`scripts/check-rules.py`).

@@ -5,7 +5,7 @@ records what has been enabled and what still needs a person.
 
 ## Repository
 
-- Private repository `KeyErrorFinn/crosswire`, default branch `master`.
+- Repository `KeyErrorFinn/crosswire`, default branch `master`.
 - Issues and Discussions enabled; Discussions categories Q&A, Ideas and Show and tell, matching the links in
   `.github/ISSUE_TEMPLATE/config.yml`.
 - Labels: `bug`, `enhancement`, `research`, `documentation`, `dependencies`, `good first issue`, `help wanted`,
@@ -16,6 +16,10 @@ Recorded on 2026-12-19: Discussions, topics, labels and the four signing secrets
 enabling private vulnerability reporting while the repository is private, so turn it on (Settings, Code security) once it
 is public; `SECURITY.md` depends on it. Branch protection is not set yet. Dependabot opened its first pull requests on
 push; they are ordinary dependency bumps, so check CI on each before merging.
+
+Recorded on 2026-12-22: Dependabot alerts are on. Every file version, commit, tag, build log and release package was
+searched for personal details and secrets, and none were found. `assets/social-preview.png` still has to be uploaded by
+hand (Settings, General, Social preview): GitHub has no API for it.
 
 ## Secrets (Settings, Secrets and variables, Actions)
 

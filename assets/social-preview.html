@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<!-- The picture GitHub shows for links to the repository. How to redraw it: assets/screenshots/README.md -->
+<html lang="en">
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: Barlow; font-weight: 700; src: url(../ui/fonts/barlow-sc-bold.woff2); }
+  @font-face { font-family: Barlow; font-weight: 600; src: url(../ui/fonts/barlow-sc-semibold.woff2); }
+  * { box-sizing: border-box; margin: 0; }
+  body { position: relative; width: 1280px; height: 640px; overflow: hidden; background: #171613; color: #f4efe4;
+         font-family: Barlow, sans-serif; }
+  .text { position: absolute; left: 72px; top: 0; width: 500px; height: 640px; display: flex; flex-direction: column;
+          justify-content: center; }
+  .name { display: flex; align-items: center; gap: 22px; font-size: 84px; font-weight: 700; line-height: 1; }
+  .name img { width: 92px; height: 92px; }
+  .what { margin-top: 34px; font-size: 42px; font-weight: 600; line-height: 1.18; }
+  .where { margin-top: 26px; font-size: 27px; font-weight: 600; line-height: 1.35; color: #b9b2a3; }
+  .bar { width: 84px; height: 6px; margin-top: 34px; background: #f0b34d; }
+  .shot { position: absolute; left: 624px; top: 76px; width: 880px; border: 2px solid #45423a; border-radius: 14px; }
+</style>
+<div class="text">
+  <div class="name"><img src="logo.png" alt="">Crosswire</div>
+  <p class="what">Your headset, mic and webcam, on whichever PC or VM needs them</p>
+  <p class="where">For Windows and Android. Free, open source, and nothing leaves your network.</p>
+  <div class="bar"></div>
+</div>
+<img class="shot" src="screenshots/pc-live.png" alt="">
+</html>

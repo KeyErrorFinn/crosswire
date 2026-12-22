@@ -37,7 +37,8 @@ any of these needs a migration for the old name in `src-tauri/installer-hooks.ns
 - Facts about Windows, drivers, networks and other software are marked **[V]** verified, **[I]** inferred or **[U]**
   unknown (see [CONTRIBUTING](../CONTRIBUTING.md#marking-claims)). Never invent an API behaviour, GUID, registry key or
   wire format.
-- Release notes state what was tested and what was not (a physical phone, a Windows 10 machine, Wi-Fi power saving).
+- Release notes and validation notes state only what was tested, and on what. They never suggest more than was done, and
+  they don't list what was not tested: the maintainer keeps track of that separately.
 - Claims about other software ("X doesn't support Y") are checked against its own documentation first.
 
 ## Interface
