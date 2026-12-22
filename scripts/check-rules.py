@@ -41,7 +41,7 @@ for name in files:
 # 2. Personal details in text files: user names in paths, e-mail addresses, private keys, tokens.
 GENERIC_USERS = {"<user>", "<you>", "<name>", "%username%", "$user", "user", "username", "you", "name", "public",
                  "default", "runner", "runneradmin", "vsts", "someone", "me", "example", "your-name"}
-WIN_PATH = re.compile(r"[A-Za-z]:[\/]+Users[\/]+([^\/\s\"'`]+)", re.IGNORECASE)
+WIN_PATH = re.compile(r"[A-Za-z]:[\\/]+Users[\\/]+([^\\/\s\"'`]+)", re.IGNORECASE)
 NIX_PATH = re.compile(r"(?<![\w.-])/(?:home|Users)/([^/\s\"'`]+)")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 OK_EMAIL = re.compile(r"(@\dx\.(png|webp|jpg)|@users\.noreply\.github\.com|@example\.(com|org|net)|^noreply@github\.com)$", re.I)
