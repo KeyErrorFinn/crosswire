@@ -6,6 +6,8 @@ that changes what people see.
 
 ## Unreleased
 
+- **Phone:** the app icon has more space around the wires, so they no longer reach the edge of a round icon.
+
 ## 0.6.2 - 2026-12-22
 
 - **Less delay for the microphone and the webcam.** The received picture is shown as soon as the network allows, and
