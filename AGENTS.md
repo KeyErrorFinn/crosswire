@@ -40,17 +40,20 @@ crates/crosswire-core/    All logic (no UI)
   src/phone.rs            Phone pairing: WebSocket + HMAC-SHA256 with the QR code's pairing code
   src/transport.rs        WebRTC (str0m), host candidates only
   src/discovery.rs        mDNS (_crosswire._tcp)
-  src/session.rs          Orchestration: listen, connect, phone, reconnect, mute, events to the UI
+  src/session/            Orchestration: listen, connect, pairing, media, control, stats (module table in mod.rs)
   src/vcam.rs, firewall.rs  Virtual camera registration/feed, Windows Firewall rule helper
+  src/service.rs, elevate.rs  Background service; starting programs as administrator, by full path only
   examples/cli.rs         Headless client used by tests and VMs
   tests/e2e.rs            End-to-end session tests with synthetic tones
 crates/crosswire-vcam/    COM DLL loaded by Windows' Frame Server (MFCreateVirtualCamera)
-src-tauri/                Tauri 2 app: thin command layer over crosswire-core, tray, installer config and hooks
+src-tauri/                Tauri 2 app: thin command layer over crosswire-core (module table in main.rs), installer
+                          config and hooks
 ui/                       PC interface: plain HTML/CSS/JS, no build step
 phone-web/                Phone page (HTML/JS/CSS), bundled into the Android app as assets
 android/                  Kotlin shell: permissions, QR scanner, foreground service
-scripts/                  Installer/APK builds, VM deploy, phone tests, release notes, charts, check-rules.py
-docs/                     RULES, DOS-AND-DONTS, ARCHITECTURE, workflows/, releases/
+scripts/                  Installer/APK builds, VM deploy, app and phone tests, release notes, charts, check-rules.py,
+                          check-csp.py
+docs/                     RULES, DOS-AND-DONTS, ARCHITECTURE, DEPENDENCY_REVIEW, workflows/, releases/
 ```
 
 ## Commands
@@ -61,10 +64,14 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 python scripts/check-rules.py
+python scripts/check-csp.py             # the pages' security policies
 
 cargo run -p crosswire                  # the PC app
 .\scripts\build-installer.ps1           # NSIS installer under target\release\bundle\nsis
 .\scripts\build-android.ps1             # debug APK
+# the built app's page under its real security policy (quit Crosswire first)
+npx --yes "@tauri-apps/cli@2" build --no-bundle --config src-tauri/smoke.conf.json
+node scripts/smoke-app.mjs target\release\crosswire.exe
 cd android; .\gradlew.bat :app:assembleDebug :app:lintDebug
 
 # phone page against the real PC code (Edge with fake devices)

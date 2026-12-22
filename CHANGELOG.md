@@ -6,6 +6,34 @@ that changes what people see.
 
 ## Unreleased
 
+## 0.6.1 - 2026-12-22
+
+- **The window grows to fit a session.** When the meters, webcam picture or list of PCs need more height than the
+  set-up screen, the window makes room instead of scrolling. A window you made smaller stays that size.
+- **One copy at a time.** Starting Crosswire while it runs, for example hidden in the tray, brings its window back.
+- **Fixed:** the microphone's level meter stayed empty during a session.
+- **Fixed:** a device whose clock runs slightly slow got a short gap of silence in its sound now and then, and
+  after a stall of Windows the captured sound could stay a little late.
+- **Fixed:** Stop now works at every moment, also while Crosswire is still dialling or Windows asks for permission.
+- **Fixed:** the window no longer stalls while Windows lists devices, and it looks for new devices less often in the
+  tray.
+- **Fixed:** an open window that is only waiting used far more processor time than it needed.
+- The licence texts of the open-source software in Crosswire are installed with it (`THIRD_PARTY_LICENSES.txt`).
+
+### Security
+
+- Wrong PINs from somebody else no longer end a session that is running, and sending many guesses at once no longer
+  gets past the limit of five. A PC that redials with an old PIN gives up after two refusals.
+- The background service waits a quarter of an hour after five wrong PINs. Its settings, which hold the PIN, can only
+  be read by administrators and the service, and its folder can only be changed by them. The installer does not follow
+  a link put in that folder's place.
+- **Phone:** a pairing link opened from outside the app only fills in the form; connecting takes a press on Connect.
+  Scanning the code inside the app still connects at once.
+- The installer and the firewall repair start Windows' own tools by their full path, so a file with the same name in
+  the Downloads folder cannot take their place.
+- Photos are only accepted from the phone, connections that have not paired yet are limited in number and size, and the
+  virtual camera checks the picture size it is given.
+
 ## 0.6.0 - 2026-12-21
 
 - **Which apps use your microphone.** Under a received microphone, the apps recording from the virtual cable right now.

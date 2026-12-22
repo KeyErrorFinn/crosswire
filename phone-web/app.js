@@ -6,6 +6,7 @@
 //
 // Optional native hooks (window.Android, provided by the Kotlin app):
 //   scanQr()                 open the QR scanner; the result comes back through window.onQrScanned(text)
+//                            (a pairing link opened from outside comes through window.onPairingLink(text))
 //   setStreaming(bool)       start/stop the foreground service that keeps capture alive with the screen off
 //   setMicState(has, muted)  for the notification's Mute button and the Quick Settings tile
 //   deviceName()             friendly name of the phone
@@ -769,6 +770,14 @@ window.onQrScanned = (text) => {
   else log('That QR code is not from Crosswire.', 'warn');
 };
 
+// A crosswire:// link opened from outside (the camera app's QR reader, but also any web page): only fills in the form.
+// Connecting sends this phone's microphone and camera, so that takes a press on Connect.
+window.onPairingLink = (text) => {
+  if (session) { log('A pairing link was opened. Stop this session first to use it.', 'warn'); return; }
+  if (applyPairingUrl(text)) log('Pairing link read. Check the address, then press Connect.');
+  else log('That link is not from Crosswire.', 'warn');
+};
+
 // Pasting a whole pairing link into the code box also works.
 $('code').addEventListener('input', () => { if ($('code').value.startsWith('crosswire://')) applyPairingUrl($('code').value); });
 
@@ -787,7 +796,7 @@ $('code').addEventListener('input', () => { if ($('code').value.startsWith('cros
   try { $('host').value = localStorage.getItem('crosswire-host') || ''; } catch { /* ignore */ }
   // Test / deep-link convenience: ?link=crosswire%3A%2F%2Fpair%3F...
   const link = new URLSearchParams(location.search).get('link');
-  if (link) applyPairingUrl(link);
+  if (link) window.onPairingLink(link);
   const q = new URLSearchParams(location.search);
   if (q.has('mic')) $('micSend').checked = q.get('mic') === '1';
   if (q.has('cam')) $('camSend').checked = q.get('cam') === '1';

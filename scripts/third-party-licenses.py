@@ -2,10 +2,15 @@
 """Writes docs/THIRD_PARTY_LICENSES.md: every Rust crate the Windows app and the headless client link, with its licence.
 
 Run from anywhere after changing dependencies:  python scripts/third-party-licenses.py
+
+With `--texts <file>` it writes the licence texts themselves instead. Most of these licences ask for their text to go
+along with the program, so build-installer.ps1 puts that file into the installer.
 """
 
 import json
+import re
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +32,50 @@ while stack:
     for dep in nodes[pid]["deps"]:
         if any(k["kind"] in (None, "build") for k in dep["dep_kinds"]):
             stack.append(dep["pkg"])
+
+
+def write_texts(target: Path) -> None:
+    """The project's own licences and those of everything built into the programs; equal texts appear once."""
+    name_like = re.compile(r"^(licen[cs]e|copying|copyright|notice|unlicense)", re.IGNORECASE)
+    texts: dict[str, list[str]] = {}
+    missing = []
+
+    def add(owner: str, file: Path) -> None:
+        text = file.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").strip()
+        owners = texts.setdefault(text, [])
+        if text and owner not in owners:
+            owners.append(owner)
+
+    for own in ("LICENSE-MIT", "LICENSE-APACHE"):
+        add("Crosswire", ROOT / own)
+    add("Barlow Semi Condensed (font)", ROOT / "ui/fonts/OFL-Barlow.txt")
+    for pid in sorted(seen - members, key=lambda p: (by_id[p]["name"], by_id[p]["version"])):
+        package = by_id[pid]
+        folder = Path(package["manifest_path"]).parent
+        owner = f"{package['name']} {package['version']}"
+        # Two levels down as well: C and C++ libraries that come inside a crate (Opus, OpenH264) have their own.
+        found = [f for depth in ("*", "*/*", "*/*/*") for f in sorted(folder.glob(depth)) if f.is_file() and name_like.match(f.name)
+                 and f.suffix.lower() in ("", ".txt", ".md", ".mit", ".apache", ".bsd")]
+        for file in found:
+            add(owner, file)
+        if not found:
+            missing.append(f"{owner}: {package['license'] or 'see its repository'} {package['repository'] or ''}".rstrip())
+    line = "=" * 100
+    out = ["Crosswire and the open-source software in it", "",
+           "Every licence below is followed by its text. A list by name is in docs/THIRD_PARTY_LICENSES.md in the source.", ""]
+    for text, owners in texts.items():
+        if text:
+            out += [line, ", ".join(owners), line, "", text, ""]
+    if missing:
+        out += [line, "Packages that come without a licence file, with the licence they state", line, "", *missing, ""]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("\n".join(out), encoding="utf-8", newline="\n")
+    print(f"{len(seen - members)} crates, {len(texts)} texts, {len(missing)} without a file")
+
+
+if "--texts" in sys.argv:
+    write_texts(Path(sys.argv[sys.argv.index("--texts") + 1]))
+    sys.exit()
 
 rows = sorted(
     (by_id[p]["name"], by_id[p]["version"], by_id[p]["license"] or "see the crate", by_id[p]["repository"] or "")

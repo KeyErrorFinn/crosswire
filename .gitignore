@@ -17,3 +17,8 @@ android/app/build
 signing.properties
 local.properties
 Thumbs.db
+*.log
+
+# Agent and editor configuration that runs commands for whoever opens the repository (docs/RULES.md)
+.*/
+!/.github/

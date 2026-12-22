@@ -1,12 +1,17 @@
+# Text files are stored and checked out with LF line endings on every system.
 * text=auto eol=lf
 *.ps1 text eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf
+
+# Binary files: never touch their bytes or diff them as text.
 *.png binary
+*.jpg binary
 *.ico binary
 *.icns binary
 *.webp binary
 *.woff2 binary
 *.jar binary
+
 # Not part of the source archive attached to a release.
 /.github/maintainer/ export-ignore

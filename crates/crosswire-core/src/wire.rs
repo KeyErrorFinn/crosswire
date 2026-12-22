@@ -168,6 +168,27 @@ pub fn version_newer(a: &str, b: &str) -> bool {
     matches!((parse(a), parse(b)), (Some(x), Some(y)) if x > y)
 }
 
+/// Why no message came out of a control channel. The first message proves that the peer knows the PIN or pairing
+/// code, so [`RecvError::NotAuthentic`] there is a wrong guess, while [`RecvError::Other`] (the connection closed, a
+/// port scanner) says nothing about it.
+#[derive(Debug)]
+pub enum RecvError {
+    /// The message was not made with our key: a wrong PIN or code, or tampering.
+    NotAuthentic,
+    Other(anyhow::Error),
+}
+
+impl std::fmt::Display for RecvError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RecvError::NotAuthentic => write!(f, "wrong PIN or pairing code, or a corrupted message"),
+            RecvError::Other(e) => write!(f, "{e:#}"),
+        }
+    }
+}
+
+impl std::error::Error for RecvError {}
+
 pub struct SecureChannel<S> {
     io: S,
     cipher: ChaCha20Poly1305,
@@ -250,14 +271,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
 
     /// Receive and authenticate one message. A wrong PIN fails here.
     /// Cancel-safe: if the future is dropped before it returns, no bytes are lost and the next call carries on.
-    pub async fn recv(&mut self) -> Result<Message> {
-        let ct = self.next_frame().await?;
+    pub async fn recv(&mut self) -> std::result::Result<Message, RecvError> {
+        let ct = self.next_frame().await.map_err(RecvError::Other)?;
         let plain = self
             .cipher
             .decrypt(&nonce(self.dir ^ 1, self.recv_ctr), ct.as_slice())
-            .map_err(|_| anyhow!("wrong PIN or corrupted message"))?;
+            .map_err(|_| RecvError::NotAuthentic)?;
         self.recv_ctr += 1;
-        Ok(serde_json::from_slice(&plain)?)
+        serde_json::from_slice(&plain).map_err(|e| RecvError::Other(anyhow!("bad message: {e}")))
     }
 
     /// The next length-prefixed frame. Only `read` (which takes nothing from the stream unless it completes) is
@@ -284,8 +305,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
         }
     }
 
-    /// Split into an independent writer/reader pair is not needed yet; expose the raw
-    /// stream closing for graceful shutdown.
+    /// Close the sending side, so the peer sees an orderly end rather than a reset.
     pub async fn shutdown(&mut self) {
         let _ = self.io.shutdown().await;
     }
@@ -369,7 +389,10 @@ mod tests {
             "different PINs give different codes"
         );
         c.send(&Message::Bye).await.unwrap();
-        assert!(l.recv().await.is_err()); // ...but nothing decrypts
+        // ...but nothing decrypts, which is told apart from a connection that just closed.
+        assert!(matches!(l.recv().await, Err(RecvError::NotAuthentic)));
+        drop(l);
+        assert!(matches!(c.recv().await, Err(RecvError::Other(_))));
     }
 
     // The session's control loop waits for a message and for its own outgoing ones in one `select!`, so a

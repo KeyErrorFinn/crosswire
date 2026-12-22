@@ -49,7 +49,7 @@ pub fn check(ip: Ipv4Addr) -> Result<NetCheck> {
 fn ping(ip: Ipv4Addr, count: u32) -> Result<Vec<u32>> {
     let dest = u32::from_ne_bytes(ip.octets());
     let data = [0x43u8; 32];
-    let mut reply = [0u8; std::mem::size_of::<ICMP_ECHO_REPLY>() + 32 + 64];
+    let mut reply = [0u8; size_of::<ICMP_ECHO_REPLY>() + 32 + 64];
     let mut rtts = Vec::new();
     // SAFETY: the handle is closed below; the request and reply buffers outlive each call and their sizes
     // are passed with them.

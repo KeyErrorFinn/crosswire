@@ -5,7 +5,7 @@
 //            start_listen{streams,pin?}, start_phone{streams,code?}, start_connect{streams,addr,pin}, stop_session,
 //            set_muted{kind,muted}, set_device{kind,deviceId}, set_volume{kind,percent}, set_latency_mode{smooth},
 //            set_mic_processing{denoise,autoLevel}, start_mic_test{deviceId}, stop_mic_test, preview_ack, start_discovery,
-//            set_mini{wanted,always}, show_main, set_lip_sync{on}, test_sound, request_update, run_update{path},
+//            set_mini{wanted,always}, show_main, fit_window{width,height}, grow_window{height} -> changed, set_lip_sync{on}, test_sound, request_update, run_update{path},
 //            network_check{ip}, peer_mac{ip}, wake_pc{mac}, mic_users{device}, set_tray_menu{menu:{pcs:[{id,name}],live,micMuted}},
 //            service_status, set_service{on,streams,pin},
 //            set_follow{on,hearAll,onlyInFront}, add_connection{streams,addr,pin,name} -> id, stop_connection{id},
@@ -447,7 +447,10 @@ $$('.scene').forEach((b) => (b.onclick = () => {
   if (s === 'phone') { selectTab('phone'); setModes('send', 'play', 'play'); }
 }));
 
+let loadingDevices = false;
 async function loadDevices() {
+  if (loadingDevices) return; // a slow driver: the previous look is still going on
+  loadingDevices = true;
   try {
     const [output, input, cameras, apps] = await Promise.all([
       invoke('list_devices', { flow: 'output' }),
@@ -460,6 +463,8 @@ async function loadDevices() {
     renderRoutes();
   } catch (e) {
     log('Could not list devices: ' + e, 'error');
+  } finally {
+    loadingDevices = false;
   }
 }
 
@@ -799,6 +804,16 @@ function fmtDuration(ms) {
   const ss = String(s % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
+// The dots after "searching" and the light of the waiting pill (see .pill-dot in style.css).
+const stillness = matchMedia('(prefers-reduced-motion: reduce)');
+let beat = 0;
+setInterval(() => {
+  if (document.hidden || stillness.matches) return;
+  beat += 1;
+  $$('.scan').forEach((s) => { s.dataset.dots = '.'.repeat(beat % 4); });
+  $('pill').classList.toggle('dim', beat % 2 === 1);
+}, 500);
+
 setInterval(() => {
   if (!session.since) return;
   const t = fmtDuration(Date.now() - session.since);
@@ -931,7 +946,7 @@ function renderStats(s) {
     else if (s.role === 'play') chips += chip(`${fmt(s.buffer_ms)} ms delay`, s.buffer_ms > 300);
     $('videoBadge').textContent = s.role === 'play' ? `${s.width}×${s.height} · ${fmt(s.fps)} fps` : '';
   } else {
-    r.querySelector('.meter').style.setProperty('--level', (session.muted[s.kind] ? 0 : Math.min(100, Math.round(Math.sqrt(s.level) * 100))) + '%');
+    live.querySelector('.meter').style.setProperty('--level', (session.muted[s.kind] ? 0 : Math.min(100, Math.round(Math.sqrt(s.level) * 100))) + '%');
     chips += chip(`${fmt(s.kbps)} kbps`);
     if (s.delay_ms != null) chips += chip(`${delayText(s)} delay`, s.delay_ms > 250, delayTitle(s));
     else if (s.role === 'play') chips += chip(`${fmt(s.buffer_ms)} ms buffer`, s.buffer_ms > 200);
@@ -1524,6 +1539,26 @@ async function fitWindow() {
   invoke('window_ready').catch(() => {});
 }
 
+// A running session can need more height than the set-up screen did (meters, picture, several PCs): grow the window
+// so nothing scrolls. Only when the page fitted before, so a window someone made smaller stays that way.
+const grow = { fits: true, busy: false };
+function pageFits() { return Math.ceil($('layout').getBoundingClientRect().bottom + scrollY) <= innerHeight; }
+async function growToFit() {
+  if (document.hidden || !innerHeight) return;
+  if (pageFits()) { grow.fits = true; return; }
+  if (!grow.fits || grow.busy || !session.active) return;
+  grow.fits = false;
+  grow.busy = true;
+  const height = Math.ceil($('layout').getBoundingClientRect().bottom + scrollY);
+  // When it did change, the resize event below looks again: a taller window can switch to the roomier layout.
+  try { if (!(await invoke('grow_window', { height }))) grow.busy = false; } catch { grow.busy = false; }
+}
+addEventListener('resize', () => {
+  if (document.hidden || !innerHeight) return;
+  if (grow.busy) { Object.assign(grow, { busy: false, fits: true }); growToFit(); } else grow.fits = pageFits();
+});
+new ResizeObserver(growToFit).observe($('layout'));
+
 // ---------------------------------------------------------------------------------------------
 // Start
 // ---------------------------------------------------------------------------------------------
@@ -1581,8 +1616,13 @@ async function fitWindow() {
   refreshFirewall();
   await loadDevices();
   await fitWindow();
-  // Pick up devices that appear/disappear (e.g. after installing VB-CABLE), but never mid-session.
-  setInterval(() => { if (!session.active) loadDevices(); }, 3000);
+  // Pick up devices that appear/disappear (e.g. after installing VB-CABLE), but never mid-session, and only now and then
+  // while the window is in the tray.
+  let quiet = 0;
+  setInterval(() => {
+    quiet = document.hidden ? quiet + 1 : 0;
+    if (!session.active && quiet % 20 === 0) loadDevices();
+  }, 3000);
   try { await invoke('start_discovery'); } catch (e) { log('Network discovery unavailable: ' + e, 'warn'); }
   setPill('idle', 'Ready');
 

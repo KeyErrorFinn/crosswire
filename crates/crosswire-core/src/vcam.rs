@@ -60,7 +60,7 @@ pub fn uses_dshow() -> bool {
 pub fn windows_build() -> u32 {
     use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
     let mut buf = [0u16; 32];
-    let mut len = std::mem::size_of_val(&buf) as u32;
+    let mut len = size_of_val(&buf) as u32;
     let r = unsafe {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,
@@ -263,7 +263,7 @@ impl Mapping {
                     )
                     .map_err(os_err)?;
                     let sa = SECURITY_ATTRIBUTES {
-                        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
                         lpSecurityDescriptor: psd.0,
                         bInheritHandle: false.into(),
                     };
@@ -287,12 +287,7 @@ impl Mapping {
                 return Err(std::io::Error::last_os_error());
             }
             let mut info = MEMORY_BASIC_INFORMATION::default();
-            if VirtualQuery(
-                Some(view.Value),
-                &mut info,
-                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
-            ) == 0
-            {
+            if VirtualQuery(Some(view.Value), &mut info, size_of::<MEMORY_BASIC_INFORMATION>()) == 0 {
                 return Err(std::io::Error::last_os_error());
             }
             Ok((

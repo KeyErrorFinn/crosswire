@@ -23,10 +23,11 @@ use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::WebSocketStream;
 
-use crate::wire::Message;
+use crate::wire::{Message, RecvError};
 
 pub const PHONE_PORT: u16 = 47801;
 const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -117,23 +118,9 @@ struct Envelope {
     mac: String,
 }
 
-/// Why `recv` failed; a bad MAC is how a wrong pairing code shows up.
-#[derive(Debug)]
-pub enum RecvError {
-    BadMac,
-    Other(anyhow::Error),
-}
-
-impl std::fmt::Display for RecvError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            RecvError::BadMac => write!(f, "wrong pairing code or corrupted message"),
-            RecvError::Other(e) => write!(f, "{e:#}"),
-        }
-    }
-}
-
-impl std::error::Error for RecvError {}
+/// Largest message a phone may send. A photo piece is 192 KB, a third more as base64, wrapped in JSON twice; the
+/// library's own limit of 64 MB would let anyone on the network make this PC buffer that much before pairing.
+const MAX_MESSAGE: usize = 1024 * 1024;
 
 /// The control channel to a phone: authenticated JSON messages over a WebSocket.
 pub struct WsChannel {
@@ -147,7 +134,10 @@ pub struct WsChannel {
 impl WsChannel {
     /// Upgrade `stream` to a WebSocket and send the challenge. `code` is the normalised pairing code.
     pub async fn accept(stream: TcpStream, code: &str) -> Result<Self> {
-        let mut ws = tokio_tungstenite::accept_async(stream)
+        let limits = WebSocketConfig::default()
+            .max_message_size(Some(MAX_MESSAGE))
+            .max_frame_size(Some(MAX_MESSAGE));
+        let mut ws = tokio_tungstenite::accept_async_with_config(stream, Some(limits))
             .await
             .context("websocket upgrade")?;
         let mut raw = [0u8; 16];
@@ -191,11 +181,11 @@ impl WsChannel {
                 // Ping/pong are answered by the library; binary frames are not part of the protocol.
                 _ => continue,
             };
-            let env: Envelope = serde_json::from_str(text.as_str()).map_err(|_| RecvError::BadMac)?;
-            let mac = from_hex(&env.mac).ok_or(RecvError::BadMac)?;
+            let env: Envelope = serde_json::from_str(text.as_str()).map_err(|_| RecvError::NotAuthentic)?;
+            let mac = from_hex(&env.mac).ok_or(RecvError::NotAuthentic)?;
             mac_of(&self.code, "p", &self.nonce, self.recv_seq, &env.m)
                 .verify_slice(&mac)
-                .map_err(|_| RecvError::BadMac)?;
+                .map_err(|_| RecvError::NotAuthentic)?;
             self.recv_seq += 1;
             return serde_json::from_str(&env.m).map_err(|e| RecvError::Other(anyhow!("bad message: {e}")));
         }
@@ -297,6 +287,24 @@ mod tests {
         );
     }
 
+    /// An unpaired device cannot make this PC buffer a huge message.
+    #[tokio::test]
+    async fn oversized_messages_are_refused() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let sender = tokio::spawn(async move {
+            let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/"))
+                .await
+                .unwrap();
+            let _ = ws.send(WsMessage::text("x".repeat(MAX_MESSAGE + 1))).await;
+        });
+        let (s, _) = listener.accept().await.unwrap();
+        let mut ch = WsChannel::accept(s, "ABCDEFGHIJKLMNOP").await.unwrap();
+        assert!(matches!(ch.recv().await, Err(RecvError::Other(_))));
+        drop(ch);
+        let _ = sender.await;
+    }
+
     #[tokio::test]
     async fn authenticated_roundtrip_and_wrong_code() {
         use tokio::net::TcpListener;
@@ -348,7 +356,7 @@ mod tests {
                 .unwrap();
                 assert!(p.await.unwrap().unwrap().contains("hello"));
             } else {
-                assert!(matches!(got, Err(RecvError::BadMac)), "{got:?}");
+                assert!(matches!(got, Err(RecvError::NotAuthentic)), "{got:?}");
                 ch.shutdown().await;
                 assert!(p.await.unwrap().is_none());
             }

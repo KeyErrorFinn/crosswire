@@ -20,7 +20,8 @@ def fail(message: str) -> None:
 
 
 def tracked() -> list[str]:
-    out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8").stdout
+    """Files in the repository, and new ones that would go in with the next `git add`."""
+    out = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8").stdout
     return [name for name in out.split("\0") if name and (ROOT / name).is_file()]
 
 
@@ -98,9 +99,14 @@ gradle = (ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
 if re.search(r'storePassword\s*=\s*"|keyPassword\s*=\s*"', gradle):
     fail("android/app/build.gradle.kts: a signing password is written into the file")
 
+# 6. The shipped app does not open the browser's debugging port (src-tauri/smoke.conf.json does, for a test).
+for name in ("src-tauri/tauri.conf.json", "src-tauri/installer.conf.json"):
+    if "remote-debugging" in (ROOT / name).read_text(encoding="utf-8"):
+        fail(f"{name}: opens the browser's debugging port")
+
 if problems:
     print("Repository rules broken:\n")
     for problem in problems:
         print(f"  - {problem}")
     sys.exit(1)
-print(f"Repository rules hold ({len(files)} tracked files checked).")
+print(f"Repository rules hold ({len(files)} files checked).")

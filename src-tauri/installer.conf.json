@@ -8,7 +8,8 @@
     "shortDescription": "Share headphones, microphone and webcam between your PCs, VMs and phone",
     "resources": {
       "../target/release/crosswire_vcam.dll": "crosswire_vcam.dll",
-      "../target/vbcable/pack/*": "vbcable/"
+      "../target/vbcable/pack/*": "vbcable/",
+      "../target/licenses/THIRD_PARTY_LICENSES.txt": "THIRD_PARTY_LICENSES.txt"
     },
     "windows": {
       "nsis": {

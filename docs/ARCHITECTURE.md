@@ -35,7 +35,9 @@ sends and the other plays. Either side can start the connection.
 2. **Pairing (PC to PC).** The listener shows a 6-digit PIN. Both sides run a symmetric SPAKE2 exchange keyed by the
    PIN on TCP port 47800; the resulting key protects every further message with ChaCha20-Poly1305. The WebRTC
    offer/answer travels through this channel, so the DTLS fingerprints in it are authenticated by the PIN. Five
-   wrong PINs lock the listener out.
+   wrong PINs lock the listener out: nobody else gets in until it is started again, and a session that is running goes
+   on. A PC that redials after a dropped connection gives up when its PIN is refused twice, so it does not use up
+   those five.
 3. **Pairing (phone).** The PC shows a QR code with its address and a random 80-bit pairing code. The phone page opens a
    WebSocket (port 47801), and every message carries an HMAC-SHA256 over direction, nonce, sequence number and JSON,
    keyed with the pairing code. The same MAC covers the DTLS fingerprints.
@@ -70,7 +72,7 @@ sends and the other plays. Either side can start the connection.
    they don't know. `hello` also carries the app version and a random device ID (kept in `device-id.txt` in the app's
    config folder) for known-PC checks. The pairing code both sides show is derived from the session key
    (`wire::pairing_code`).
-   - `test_sound`: asks the side that sends sound to mix a short two-note chime into it (`session.rs`, `Chime`).
+   - `test_sound`: asks the side that sends sound to mix a short two-note chime into it (`session/send.rs`, `Chime`).
    - `update`: `update_request` from the side with the older version; the newer one answers with `update_chunk`
      messages (96 KB, base64) and `update_end` with the SHA-256. The receiver accepts chunks only after it asked, checks
      offsets, size (at most 256 MB) and the hash, and saves the file as `Crosswire_<version>_x64-setup.exe` in its own
@@ -91,7 +93,7 @@ sends and the other plays. Either side can start the connection.
 ## Several PCs at once ("Follow the window in front")
 
 The app normally runs one session. With the setting on, it can also hold extra connections (`add_connection` in
-`src-tauri/src/main.rs`), each an ordinary `session::start_connect` with the same streams. Nothing changes on the wire:
+`src-tauri/src/follow.rs`), each an ordinary `session::start_connect` with the same streams. Nothing changes on the wire:
 the PC in front gets the microphone and webcam because the others are muted (silence, camera off), and received sound
 from the others is muted too unless "Hear every PC" is on. A thread asks for the window in front every 150 ms
 (`follow::foreground`: `GetForegroundWindow`, its title and its process's exe) and `follow::match_window` picks the
@@ -137,12 +139,12 @@ The PC interface talks to Rust through these only:
 - commands `list_devices{flow}`, `list_cameras`, `list_audio_apps`, `device_name`, `virtual_machine`,
   `start_listen{streams}`, `start_phone{streams}`, `start_connect{streams,addr,pin}`, `stop_session`,
   `start_discovery`, `set_muted`, `set_device`, `set_volume`, `set_latency_mode`, `set_mic_processing`,
-  `start_mic_test` / `stop_mic_test`, `set_mini`, `show_main`, `cable_setup_available` / `install_cable` (VB-CABLE),
+  `start_mic_test` / `stop_mic_test`, `grow_window`, `set_mini`, `show_main`, `cable_setup_available` / `install_cable` (VB-CABLE),
   `set_lip_sync`, `test_sound`, `request_update` / `run_update`, `network_check`, `peer_mac` / `wake_pc`, `mic_users`,
   `set_tray_menu`, `service_status` / `set_service`, `set_follow`, `add_connection` / `stop_connection`,
   `pick_window` / `forget_window`, `follow_state`, plus the window, tray, firewall and start-up ones listed at the
   top of `ui/app.js`;
-- events `session-event` and `discovery-event` (payload shapes in `crates/crosswire-core/src/session.rs` and
+- events `session-event` and `discovery-event` (payload shapes in `crates/crosswire-core/src/session/events.rs` and
   `discovery.rs`), `mic-level` / `mic-test-problem` during a microphone test, `tray-stop`, `tray-action` (connect to a
   saved PC, mute), `photo`, and `follow-state` / `follow-note` for several PCs at once.
 
@@ -157,9 +159,17 @@ Because of that, `ui/` can be restyled freely without touching the core.
 "Wait before anyone signs in" (`service.rs`) installs the app's own exe as the Windows service `KeyErrorFinnCrosswire`
 (automatic start, LocalService). Turning it on starts the exe elevated with `--service-install <settings>`; the settings
 (streams, PIN, device ID) go to `%ProgramData%\KeyErrorFinn\Crosswire\service.json`. Run with `--service`, the exe
-listens like a waiting PC and starts listening again two seconds after each session. The service's security lets
+listens like a waiting PC and starts listening again two seconds after each session, or a quarter of an hour after five
+wrong PINs, because its PIN stays the same and nobody is there to change it. Only administrators and the service can
+change that folder, and other users cannot read the settings; the installer and `service.rs` both set those rights,
+since Windows lets every user create files in `%ProgramData%`. The service's security lets
 signed-in users start and stop it, so the app stops it when its window opens and starts it again when it quits. The
 installer stops it while files are replaced and removes it on uninstall (not on an update).
+
+## One copy at a time
+
+The app runs once per signed-in user (`instance.rs`, a named event). Starting it again brings the running one's window
+back, also from the tray.
 
 ## The Android app
 
@@ -170,6 +180,10 @@ running with the screen off. Android pauses a WebView's camera in the background
 The service's notification has Mute and Stop, and `MicTileService` is a Quick Settings tile for the microphone; both go
 through `StreamState` to the page (`window.onNativeAction`), and the page reports its mute state back
 (`setMicState`).
+
+A code scanned inside the app connects at once. A `crosswire://pair` link opened from outside (the camera app, but any
+web page can do it too) only fills in the form, because connecting sends the microphone and camera. The WebView never
+leaves the app's own page, and only that page gets the microphone and camera.
 
 ## Names
 

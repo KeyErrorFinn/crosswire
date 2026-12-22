@@ -7,10 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, bail, Result};
-use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW};
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use anyhow::{bail, Result};
+
+use crate::elevate::{Launch, LaunchError};
 
 /// Where the installer leaves a copy of itself, relative to the install folder.
 pub const INSTALLER_COPY: &str = "installer\\Crosswire-setup.exe";
@@ -50,25 +49,19 @@ pub fn run_installer(path: &Path, dir: &Path) -> Result<()> {
     if !inside || !name.starts_with("Crosswire_") || !name.ends_with("_x64-setup.exe") || !path.is_file() {
         bail!("that is not an update Crosswire received");
     }
-    let file = HSTRING::from(path.as_os_str());
-    // SAFETY: the strings outlive the call; no process handle is requested.
-    unsafe {
-        let mut info = SHELLEXECUTEINFOW {
-            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-            lpVerb: w!("open"),
-            lpFile: PCWSTR(file.as_ptr()),
-            nShow: SW_SHOWNORMAL.0,
-            ..Default::default()
-        };
-        ShellExecuteExW(&mut info).map_err(|e| {
-            if e.code().0 as u32 == 0x8007_04C7 {
-                anyhow!("The update was not installed: Windows' permission prompt was declined.")
-            } else {
-                anyhow!("Could not start the update: {e}")
-            }
-        })?;
+    let result = Launch {
+        file: path,
+        args: "",
+        folder: dir,
+        as_admin: false,
+        show_window: true,
     }
-    Ok(())
+    .start();
+    match result {
+        Ok(()) => Ok(()),
+        Err(LaunchError::Declined) => bail!("The update was not installed: Windows' permission prompt was declined."),
+        Err(e) => bail!("Could not start the update: {e}"),
+    }
 }
 
 #[cfg(test)]

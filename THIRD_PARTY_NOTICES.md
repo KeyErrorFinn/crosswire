@@ -10,7 +10,7 @@ The complete list of Rust crates that the Windows app, the headless client and t
 licences, is in [`docs/THIRD_PARTY_LICENSES.md`](docs/THIRD_PARTY_LICENSES.md), generated from `Cargo.lock` by
 `scripts/third-party-licenses.py`. They are MIT, Apache-2.0, BSD, Zlib, Unicode and similar permissive licences; a few
 crates (the CSS parser used by Tauri's tooling and two small helpers) are MPL-2.0, which applies to their own files
-only.
+only. The Windows app comes with the licence texts of all of them, in `THIRD_PARTY_LICENSES.txt` in its folder.
 
 Libraries of note:
 

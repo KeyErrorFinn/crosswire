@@ -120,7 +120,7 @@ impl Shm {
                 return None;
             }
             let sa = SECURITY_ATTRIBUTES {
-                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
                 lpSecurityDescriptor: psd.0,
                 bInheritHandle: BOOL(0),
             };
@@ -154,12 +154,7 @@ impl Shm {
                 return None;
             }
             let mut info = MEMORY_BASIC_INFORMATION::default();
-            let size = if VirtualQuery(
-                Some(view.Value),
-                &mut info,
-                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
-            ) == 0
-            {
+            let size = if VirtualQuery(Some(view.Value), &mut info, size_of::<MEMORY_BASIC_INFORMATION>()) == 0 {
                 SHM_HEADER
             } else {
                 info.RegionSize
@@ -234,15 +229,10 @@ impl Feed {
             shm.word(4).fetch_add(1, Ordering::Relaxed);
             let s1 = shm.word(1).load(Ordering::Acquire);
             let (w, h) = (shm.word(2).load(Ordering::Relaxed), shm.word(3).load(Ordering::Relaxed));
-            let bytes = frame_bytes(w, h);
-            let ok = shm.word(0).load(Ordering::Relaxed) == MAGIC
-                && s1 % 2 == 0
-                && w > 0
-                && h > 0
-                && w.is_multiple_of(2)
-                && h.is_multiple_of(2)
-                && bytes <= shm.capacity;
+            let ok =
+                shm.word(0).load(Ordering::Relaxed) == MAGIC && s1.is_multiple_of(2) && plausible(w, h, shm.capacity);
             if ok && s1 != st.last_seq {
+                let bytes = frame_bytes(w, h);
                 let mut copy = vec![0u8; bytes];
                 unsafe { std::ptr::copy_nonoverlapping(shm.base.add(SHM_HEADER), copy.as_mut_ptr(), bytes) };
                 std::sync::atomic::fence(Ordering::Acquire);
@@ -283,6 +273,16 @@ impl Feed {
         }
         no_signal(width, height)
     }
+}
+
+/// Is this a picture size the app could have written? The numbers come from shared memory, so they are not trusted: they
+/// decide how much is copied out of it.
+fn plausible(width: u32, height: u32, capacity: usize) -> bool {
+    (2..=1920).contains(&width)
+        && (2..=1080).contains(&height)
+        && width.is_multiple_of(2)
+        && height.is_multiple_of(2)
+        && frame_bytes(width, height) <= capacity
 }
 
 fn frame_bytes(width: u32, height: u32) -> usize {
@@ -1137,5 +1137,23 @@ pub extern "system" fn DllUnregisterServer() -> HRESULT {
     match dshow::unregister() {
         Ok(()) => S_OK,
         Err(e) => e.code(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_sizes_from_shared_memory_are_checked() {
+        let full = frame_bytes(1920, 1080);
+        assert!(plausible(1920, 1080, full));
+        assert!(plausible(1280, 720, full));
+        assert!(!plausible(1920, 1080, full - 1), "larger than the section");
+        assert!(!plausible(0, 720, full));
+        assert!(!plausible(1279, 720, full));
+        // The size in bytes would wrap around to something small.
+        assert!(!plausible(u32::MAX - 1, u32::MAX - 1, full));
+        assert!(!plausible(1 << 31, 1 << 31, full));
     }
 }

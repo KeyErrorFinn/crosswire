@@ -258,7 +258,7 @@ where
         let mut good: Option<Option<String>> = None;
         // Kept across a switch, so the moment spent opening the new device is filled with silence and
         // the other side's timing does not jump.
-        let mut pace = Pace::new();
+        let mut pace = Pace::new(Instant::now());
         let mut waiting_for_app: Option<String> = None;
         loop {
             let was_running = ever_ran;
@@ -319,7 +319,7 @@ where
                         on_frame(&silence);
                         thread::sleep(Duration::from_millis(FRAME_DURATION_MS));
                     }
-                    pace = Pace::new();
+                    pace = Pace::new(Instant::now());
                 }
             }
             if stop.load(Ordering::SeqCst) {
@@ -334,18 +334,58 @@ fn default_id(enumerator: &DeviceEnumerator, dir: Direction) -> Option<String> {
     enumerator.get_default_device(dir).ok().and_then(|d| d.get_id().ok())
 }
 
-/// Frames sent against the wall clock since a capture stream began (see [`capture_loop`]).
+/// Fills the gaps of a capture stream with silence. A device that records an output delivers nothing at all while
+/// nothing plays, but the other side needs a steady stream (see [`capture_loop`]).
 struct Pace {
-    started: Instant,
-    produced: u64,
+    /// Up to when frames were handed on.
+    covered: Instant,
+    /// When the device last delivered something, and how long that was.
+    last_data: Instant,
+    last_len: Duration,
 }
 
 impl Pace {
-    fn new() -> Self {
+    const FRAME: Duration = Duration::from_millis(FRAME_DURATION_MS);
+    /// A device that delivered something this recently is only between two packets.
+    const QUIET: Duration = Duration::from_millis(40);
+    /// Most silence made up at once (e.g. after a long stall of Windows).
+    const MOST: u32 = 20;
+
+    fn new(now: Instant) -> Self {
         Self {
-            started: Instant::now(),
-            produced: 0,
+            covered: now,
+            last_data: now,
+            last_len: Duration::ZERO,
         }
+    }
+
+    /// `frames` recorded frames, delivered together, were handed on.
+    fn recorded(&mut self, frames: u32, now: Instant) {
+        if frames == 0 {
+            return;
+        }
+        self.last_data = now;
+        self.last_len = Self::FRAME * frames;
+        self.covered += self.last_len;
+        // The device's clock is not exactly ours: don't let the difference add up while it delivers.
+        let earliest = now.checked_sub(Self::QUIET).unwrap_or(now);
+        self.covered = self.covered.clamp(earliest, now + Self::FRAME * frames.max(2));
+    }
+
+    /// How many frames of silence are due.
+    fn silence_due(&mut self, now: Instant) -> u32 {
+        // A device that delivers a lot at once also leaves long pauses in between.
+        if now.saturating_duration_since(self.last_data) < Self::QUIET.max(self.last_len * 2) {
+            return 0;
+        }
+        let gap = now.saturating_duration_since(self.covered);
+        let frames = (gap.as_millis() / Self::FRAME.as_millis()) as u32;
+        if frames > Self::MOST {
+            self.covered = now;
+            return Self::MOST;
+        }
+        self.covered += Self::FRAME * frames;
+        frames
     }
 }
 
@@ -428,7 +468,6 @@ fn capture_loop(
     let mut queue: VecDeque<u8> = VecDeque::with_capacity(frame_bytes * 16);
     let mut pcm = vec![0f32; FRAME_VALUES];
     let silence = vec![0f32; FRAME_VALUES];
-    let mut had_data = false;
 
     while !stop.load(Ordering::SeqCst) {
         let _ = event.wait_for_event(10); // timeout is fine, handled below
@@ -448,15 +487,23 @@ fn capture_loop(
             }
             default_now = now;
         }
-        let before = queue.len();
-        let info = capture
-            .read_from_device_to_deque(&mut queue)
-            .map_err(|e| anyhow!("read: {e}"))?;
         // When the newest sample in the queue was recorded (the packet's first frame plus its length).
-        let newest_hns = (queue.len() > before && info.timestamp > 0).then(|| {
-            let frames = ((queue.len() - before) / (CHANNELS * 4)) as u64;
-            info.timestamp + frames * 10_000_000 / SAMPLE_RATE as u64
-        });
+        let mut newest_hns = None;
+        loop {
+            let before = queue.len();
+            let info = capture
+                .read_from_device_to_deque(&mut queue)
+                .map_err(|e| anyhow!("read: {e}"))?;
+            if queue.len() > before && info.timestamp > 0 {
+                let frames = ((queue.len() - before) / (CHANNELS * 4)) as u64;
+                newest_hns = Some(info.timestamp + frames * 10_000_000 / SAMPLE_RATE as u64);
+            }
+            // After a stall several packets wait behind one event; left there, they would stay as extra delay.
+            if !matches!(capture.get_next_packet_size(), Ok(Some(n)) if n > 0) {
+                break;
+            }
+        }
+        let mut recorded = 0;
         while queue.len() >= frame_bytes {
             if let Some(newest) = newest_hns {
                 // Age of this frame's first sample: since the newest one, plus what is queued before it.
@@ -477,24 +524,11 @@ fn capture_loop(
             queue.drain(..frame_bytes);
             bytes_to_f32(&bytes, &mut pcm);
             on_frame(&pcm);
-            pace.produced += 1;
-            had_data = true;
+            recorded += 1;
         }
-        // Keep pace with the wall clock when the device is silent.
-        let expected = (pace.started.elapsed().as_millis() as u64) / FRAME_DURATION_MS;
-        if queue.is_empty() && pace.produced + 2 < expected {
-            let mut missing = expected - pace.produced - 1;
-            // Never synthesise more than 200 ms at once (e.g. after a long OS stall).
-            if missing > 20 {
-                missing = 1;
-            }
-            for _ in 0..missing {
-                on_frame(&silence);
-                pace.produced += 1;
-            }
-        }
-        if !had_data && pace.started.elapsed() > Duration::from_secs(3600 * 24) {
-            break;
+        pace.recorded(recorded, Instant::now());
+        for _ in 0..pace.silence_due(Instant::now()) {
+            on_frame(&silence);
         }
     }
     let _ = client.stop_stream();
@@ -666,7 +700,7 @@ fn app_process(exe: &str) -> Option<u32> {
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
         let mut e = PROCESSENTRY32W {
-            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
         let mut ok = Process32FirstW(snap, &mut e).is_ok();
@@ -963,4 +997,66 @@ pub fn read_wav_f32(path: &std::path::Path) -> Result<Vec<f32>> {
         .iter()
         .map(|c| i16::from_le_bytes(*c) as f32 / 32768.0)
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn a_silent_device_is_filled_in_at_the_right_rate() {
+        let t0 = Instant::now();
+        let mut p = Pace::new(t0);
+        let frames: u32 = (1..=200).map(|i| p.silence_due(t0 + ms(i * 10))).sum();
+        assert_eq!(frames, 200, "two seconds are 200 frames");
+        // Also after a full day without any sound.
+        p.covered += Duration::from_secs(24 * 3600);
+        assert_eq!(p.silence_due(t0 + ms(2_030) + Duration::from_secs(24 * 3600)), 3);
+    }
+
+    #[test]
+    fn a_slow_device_clock_puts_no_silence_between_recorded_frames() {
+        let t0 = Instant::now();
+        let mut p = Pace::new(t0);
+        for i in 1..=60_000u64 {
+            // Ten minutes from a device that is 0.1 percent slow.
+            let now = t0 + Duration::from_micros(i * 10_010);
+            p.recorded(1, now);
+            assert_eq!(p.silence_due(now + ms(9)), 0, "frame {i}");
+        }
+    }
+
+    #[test]
+    fn a_long_stall_is_not_made_up_for() {
+        let t0 = Instant::now();
+        let mut p = Pace::new(t0);
+        p.recorded(1, t0);
+        let later = t0 + Duration::from_secs(30);
+        assert_eq!(p.silence_due(later), Pace::MOST);
+        assert_eq!(p.silence_due(later), 0);
+        p.recorded(1, later + ms(10));
+        assert_eq!(p.silence_due(later + ms(15)), 0);
+    }
+
+    #[test]
+    fn a_device_with_large_packets_gets_no_silence_in_between() {
+        let t0 = Instant::now();
+        let mut p = Pace::new(t0);
+        for packet in 1..=50u64 {
+            // Ten frames every 100 ms, now and then a little late.
+            let at = t0 + ms(packet * 100 + packet % 3 * 7);
+            p.recorded(10, at);
+            for wake in 1..=9 {
+                assert_eq!(p.silence_due(at + ms(wake * 10)), 0, "packet {packet}");
+            }
+        }
+        // Once it really stops, the whole pause is filled.
+        let stopped = t0 + ms(5_014);
+        let frames: u32 = (1..=100).map(|i| p.silence_due(stopped + ms(i * 10))).sum();
+        assert!((88..=100).contains(&frames), "{frames}");
+    }
 }

@@ -94,6 +94,10 @@ class MainActivity : Activity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 loader.shouldInterceptRequest(request.url)
+
+            // The page never leaves the app: anything else would get the bridge and the microphone too.
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                !isOwnPage(request.url)
         }
         web.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
@@ -147,7 +151,8 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val q = linkQuery(intent)
-        if (q.isNotEmpty()) web.evaluateJavascript("window.onQrScanned(${JSONObject.quote(intent.data.toString())})", null)
+        // Any app or web page can open such a link, so the page only fills in its form with it.
+        if (q.isNotEmpty()) web.evaluateJavascript("window.onPairingLink(${JSONObject.quote(intent.data.toString())})", null)
     }
 
     /** A pairing link opened from outside (e.g. a QR code scanned with the camera app). */
@@ -156,7 +161,14 @@ class MainActivity : Activity() {
         return if (data.scheme == "crosswire") "?link=" + Uri.encode(data.toString()) else ""
     }
 
+    private fun isOwnPage(url: Uri): Boolean =
+        url.scheme == "https" && url.host == WebViewAssetLoader.DEFAULT_DOMAIN
+
     private fun handleWebPermission(request: PermissionRequest) {
+        if (!isOwnPage(request.origin)) {
+            request.deny()
+            return
+        }
         val needed = mutableListOf<String>()
         for (r in request.resources) {
             when (r) {

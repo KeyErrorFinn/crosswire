@@ -4,27 +4,28 @@
 //! while it runs (they would share the port and the devices) and starts it again when it quits; the other
 //! PC reconnects by itself either way.
 //!
-//! Safety: the service runs as LocalService (few rights), and its settings file lives in a folder only
-//! administrators can change. The settings hold no file paths: streams, device ids, a PIN, this PC's id.
+//! Safety: the service runs as LocalService (few rights). Its settings live in a folder that only administrators and
+//! the service can change ([`secure_data_dir`]), and other users cannot read them, because the PIN is in there. They
+//! hold no file paths: streams, device ids, a PIN, this PC's id. After too many wrong PINs the service lets nobody in
+//! for a while ([`LOCKOUT_PAUSE`]), since nobody is there to choose a new PIN.
 //! Registering, changing and removing the service need one Windows permission prompt
 //! ([`elevate_self`]); starting and stopping it are allowed for signed-in users ([`SERVICE_SDDL`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use windows::core::{w, HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SERVICE_DOES_NOT_EXIST, HLOCAL, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{LocalFree, ERROR_SERVICE_DOES_NOT_EXIST, HLOCAL};
 use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
 use windows::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
 use windows::Win32::System::Services::*;
-use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
-use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
-use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-use crate::session::{self, SessionConfig, SessionEvent, SinkKind, StreamConfig};
+use crate::elevate::{system_tool, Launch, LaunchError};
+use crate::session::{self, SessionConfig, SessionEvent, SinkKind, StreamConfig, REASON_LOCKED_OUT};
 use crate::wire::{Role, StreamKind};
 
 /// The service's name. The owner's name is in it, as in every machine-wide name (another program may also be
@@ -42,6 +43,12 @@ pub const UNINSTALL_ARG: &str = "--service-uninstall";
 /// full control; interactive users (IU) may also query, start (RP) and stop (WP) it, so the app can hand over.
 const SERVICE_SDDL: &str =
     "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
+
+/// How long the service waits after too many wrong PINs. Five guesses per quarter of an hour would need years to get
+/// through the million PINs.
+const LOCKOUT_PAUSE: Duration = Duration::from_secs(15 * 60);
+/// Pause between two sessions.
+const RESTART_PAUSE: Duration = Duration::from_secs(2);
 
 /// The service's settings: no file paths, so a changed file cannot make it write anywhere.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -126,6 +133,70 @@ pub fn config_path() -> PathBuf {
     data_dir().join("service.json")
 }
 
+/// Well-known groups, as `icacls` takes them.
+const SYSTEM: &str = "*S-1-5-18";
+const ADMINISTRATORS: &str = "*S-1-5-32-544";
+const USERS: &str = "*S-1-5-32-545";
+const LOCAL_SERVICE: &str = "*S-1-5-19";
+
+/// Make the data folder and see to it that only administrators and the service can change what is in it. By default
+/// every user may create files (and whole folders) in `%ProgramData%`, so one that is there already may belong to
+/// anybody. The installer does the same (`installer-hooks.nsh`).
+fn secure_data_dir() -> Result<PathBuf> {
+    let dir = data_dir();
+    let vendor = dir.parent().context("no parent folder")?.to_path_buf();
+    // From the outside in: once the outer folder is ours, nobody can swap the inner one.
+    for (path, service_right) in [(&vendor, "RX"), (&dir, "(OI)(CI)M")] {
+        if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) {
+            std::fs::remove_dir(path)?; // only the link
+        }
+        std::fs::create_dir_all(path)?;
+        restrict(
+            path,
+            &[
+                (SYSTEM, "(OI)(CI)F"),
+                (ADMINISTRATORS, "(OI)(CI)F"),
+                (USERS, "(OI)(CI)RX"),
+                (LOCAL_SERVICE, service_right),
+            ],
+        )?;
+    }
+    Ok(dir)
+}
+
+/// Give `path` to the administrators, with these rights and no others.
+fn restrict(path: &Path, rights: &[(&str, &str)]) -> Result<()> {
+    let icacls = |args: &[&str]| -> Result<()> {
+        let out = system_tool("icacls.exe").arg(path).args(args).output()?;
+        if !out.status.success() {
+            let why = String::from_utf8_lossy(&out.stderr);
+            bail!("could not protect {}: {}", path.display(), why.trim());
+        }
+        Ok(())
+    };
+    icacls(&["/setowner", ADMINISTRATORS])?;
+    icacls(&["/reset"])?; // drops rights somebody added by hand
+    let grants: Vec<String> = rights.iter().map(|(who, what)| format!("{who}:{what}")).collect();
+    let mut args = vec!["/inheritance:r", "/grant:r"];
+    args.extend(grants.iter().map(String::as_str));
+    icacls(&args)
+}
+
+/// Write the settings so that only administrators and the service can read them.
+fn save_config(cfg: &ServiceConfig) -> Result<()> {
+    let path = secure_data_dir()?.join("service.json");
+    // A new file: an old one could have another owner, or be a link to something else.
+    if let Err(e) = std::fs::remove_file(&path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(e.into());
+        }
+    }
+    std::fs::write(&path, b"")?;
+    restrict(&path, &[(SYSTEM, "F"), (ADMINISTRATORS, "F"), (LOCAL_SERVICE, "R")])?;
+    std::fs::write(&path, serde_json::to_vec_pretty(cfg)?)?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
 pub struct ServiceStatus {
     pub installed: bool,
@@ -191,7 +262,7 @@ pub fn stop() -> Result<bool> {
         if state(&h)? == SERVICE_STOPPED {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(100));
     }
     Ok(true)
 }
@@ -212,9 +283,7 @@ pub fn start() -> Result<()> {
 /// Register (or update) the service with `cfg`. Needs administrator rights: called by the elevated helper.
 pub fn install(exe: &Path, cfg: &ServiceConfig) -> Result<()> {
     cfg.validate()?;
-    let dir = data_dir();
-    std::fs::create_dir_all(&dir)?;
-    std::fs::write(config_path(), serde_json::to_vec_pretty(cfg)?)?;
+    save_config(cfg)?;
     let command = HSTRING::from(format!("\"{}\" {SERVICE_ARG}", exe.display()));
     let scm = manager(SC_MANAGER_ALL_ACCESS)?;
     // SAFETY: strings outlive the calls; handles are closed by `Handle`.
@@ -284,40 +353,33 @@ pub fn uninstall() -> Result<()> {
     Ok(())
 }
 
+/// Register (or update) the service through the elevated helper (one Windows permission prompt).
+pub fn install_elevated(cfg: &ServiceConfig) -> Result<()> {
+    cfg.validate()?;
+    let file = std::env::temp_dir().join(format!("crosswire-service-{}.json", std::process::id()));
+    std::fs::write(&file, serde_json::to_vec(cfg)?)?;
+    let result = elevate_self(&format!("{INSTALL_ARG} \"{}\"", file.display()));
+    let _ = std::fs::remove_file(&file);
+    result
+}
+
 /// Run this exe again as administrator with `args` (one Windows permission prompt) and wait for it.
 pub fn elevate_self(args: &str) -> Result<()> {
-    let exe = HSTRING::from(std::env::current_exe()?.as_os_str());
-    let params = HSTRING::from(args);
-    // SAFETY: strings outlive the call; the process handle is closed below.
-    unsafe {
-        let mut info = SHELLEXECUTEINFOW {
-            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_NOCLOSEPROCESS,
-            lpVerb: w!("runas"),
-            lpFile: PCWSTR(exe.as_ptr()),
-            lpParameters: PCWSTR(params.as_ptr()),
-            nShow: SW_HIDE.0,
-            ..Default::default()
-        };
-        ShellExecuteExW(&mut info).map_err(|e| {
-            if e.code().0 as u32 == 0x8007_04C7 {
-                anyhow!("Windows' permission prompt was declined.")
-            } else {
-                anyhow!("{e}")
-            }
-        })?;
-        if info.hProcess.is_invalid() {
-            return Ok(());
-        }
-        let waited = WaitForSingleObject(info.hProcess, INFINITE);
-        let mut code = 1u32;
-        let _ = GetExitCodeProcess(info.hProcess, &mut code);
-        let _ = CloseHandle(info.hProcess);
-        if waited != WAIT_OBJECT_0 || code != 0 {
-            bail!("the change did not go through (code {code})");
-        }
+    let exe = std::env::current_exe()?;
+    let result = Launch {
+        file: &exe,
+        args,
+        folder: exe.parent().unwrap_or(Path::new("")),
+        as_admin: true,
+        show_window: false,
     }
-    Ok(())
+    .run(None);
+    match result {
+        Ok(None | Some(0)) => Ok(()),
+        Ok(Some(code)) => bail!("the change did not go through (code {code})"),
+        Err(LaunchError::Declined) => bail!("Windows' permission prompt was declined."),
+        Err(e) => Err(anyhow!("{e}")),
+    }
 }
 
 /// The elevated helper: `--service-install <settings file>` or `--service-uninstall`. Returns the exit code.
@@ -336,9 +398,19 @@ pub fn run_helper(args: &[String]) -> i32 {
     match result {
         Ok(()) => 0,
         Err(e) => {
-            let _ = std::fs::write(data_dir().join("service-setup.log"), format!("{e:#}\n"));
+            write_setup_log(&format!("{e:#}\n"));
             1
         }
+    }
+}
+
+/// Leave the reason of a failure next to the settings. Runs as administrator, so only once the folder is protected
+/// (otherwise somebody could have put a link there that points this at another file), and into a new file.
+fn write_setup_log(text: &str) {
+    if let Ok(dir) = secure_data_dir() {
+        let file = dir.join("service-setup.log");
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::write(file, text);
     }
 }
 
@@ -418,28 +490,42 @@ fn run_service() -> Result<()> {
     report(SERVICE_RUNNING, 0);
     rt.block_on(async {
         while !stopping.load(Ordering::SeqCst) {
-            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-            let handle = session::start_listen(cfg.session(), tx);
-            loop {
-                tokio::select! {
-                    ev = rx.recv() => match ev {
-                        Some(SessionEvent::Stopped { .. }) | None => break,
-                        _ => {}
-                    },
-                    _ = wake.notified() => {}
-                }
-                if stopping.load(Ordering::SeqCst) {
-                    handle.stop();
-                    break;
-                }
-            }
-            handle.join().await;
-            if !stopping.load(Ordering::SeqCst) {
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let pause = match one_session(&cfg, &stopping, wake).await.as_deref() {
+                Some(REASON_LOCKED_OUT) => LOCKOUT_PAUSE,
+                _ => RESTART_PAUSE,
+            };
+            let until = tokio::time::Instant::now() + pause;
+            // `wake` may come just before we listen for it, so look at the flag now and then as well.
+            while !stopping.load(Ordering::SeqCst) && tokio::time::Instant::now() < until {
+                let _ = tokio::time::timeout(Duration::from_secs(1), wake.notified()).await;
             }
         }
     });
     Ok(())
+}
+
+/// Wait for a peer and run one session; returns why it ended.
+async fn one_session(cfg: &ServiceConfig, stopping: &AtomicBool, wake: &tokio::sync::Notify) -> Option<String> {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let handle = session::start_listen(cfg.session(), tx);
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let reason = loop {
+        if stopping.load(Ordering::SeqCst) {
+            handle.stop();
+            break None;
+        }
+        tokio::select! {
+            ev = rx.recv() => match ev {
+                Some(SessionEvent::Stopped { reason }) => break Some(reason),
+                None => break None,
+                Some(_) => {}
+            },
+            _ = wake.notified() => {}
+            _ = tick.tick() => {}
+        }
+    };
+    handle.join().await;
+    reason
 }
 
 /// `crosswire.exe --service`: hand this process to the service control manager. Returns when the service stops.
@@ -496,6 +582,14 @@ mod tests {
         let s = c.session();
         assert_eq!(s.pin.as_deref(), Some("123456"));
         assert_eq!(s.streams.len(), 1);
+    }
+
+    /// Without administrator rights the owner cannot be changed, so this checks only that the tool is called properly.
+    #[test]
+    fn protecting_a_missing_file_is_an_error() {
+        let missing = std::env::temp_dir().join("crosswire-not-there.json");
+        let e = restrict(&missing, &[(ADMINISTRATORS, "F")]).unwrap_err();
+        assert!(format!("{e:#}").contains("crosswire-not-there.json"), "{e:#}");
     }
 
     #[test]

@@ -4,7 +4,7 @@
 # Output: target\release\bundle\nsis\Crosswire_<version>_x64-setup.exe
 # Signed with Microsoft's Artifact Signing when CROSSWIRE_SIGN_ENDPOINT, CROSSWIRE_SIGN_ACCOUNT and CROSSWIRE_SIGN_PROFILE
 # are set (see docs/SIGNING.md and scripts/sign-file.ps1); unsigned otherwise.
-# Compatible with Windows PowerShell 5.1. Needs Node.js (for npx) and internet access the first time
+# Compatible with Windows PowerShell 5.1. Needs Node.js (for npx), Python 3 and internet access the first time
 # (downloads the Tauri CLI, the NSIS tool and the VB-CABLE package).
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -57,6 +57,10 @@ if ($cableHash -ne $cableSha256) {
   throw "The VB-CABLE package from $cableUrl has changed (SHA-256 $cableHash). Check the new one, then update the pin in this script."
 }
 Expand-Archive -Path $cableZip -DestinationPath (Join-Path $cableDir "pack") -Force
+
+# The licence texts of everything built into the programs go along with them.
+python scripts/third-party-licenses.py --texts target/licenses/THIRD_PARTY_LICENSES.txt
+if ($LASTEXITCODE -ne 0) { throw "collecting the licence texts failed" }
 
 npx --yes "@tauri-apps/cli@2" build @configs --bundles nsis
 if ($LASTEXITCODE -ne 0) { throw "installer build failed" }

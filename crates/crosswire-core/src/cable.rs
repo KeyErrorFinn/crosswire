@@ -7,12 +7,9 @@
 
 use std::path::Path;
 
-use anyhow::{anyhow, Result};
-use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::CloseHandle;
-use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
-use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use anyhow::{bail, Result};
+
+use crate::elevate::{Launch, LaunchError};
 
 /// The package's setup program for 64-bit Windows (its readme: "VBCABLE_Setup_x64.exe will install driver on 64 bit
 /// O/S").
@@ -27,33 +24,19 @@ pub fn is_bundled(dir: &Path) -> bool {
 /// closed. Whether the cable was installed shows in the device list afterwards; the setup's exit code is not
 /// documented, so it is not used.
 pub fn run_setup(dir: &Path) -> Result<()> {
-    let exe = HSTRING::from(dir.join(SETUP_EXE).as_os_str());
-    // The readme says to start the setup from the package's folder.
-    let folder = HSTRING::from(dir.as_os_str());
-    unsafe {
-        let mut info = SHELLEXECUTEINFOW {
-            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_NOCLOSEPROCESS,
-            lpVerb: w!("runas"),
-            lpFile: PCWSTR(exe.as_ptr()),
-            lpDirectory: PCWSTR(folder.as_ptr()),
-            nShow: SW_SHOWNORMAL.0,
-            ..Default::default()
-        };
-        ShellExecuteExW(&mut info).map_err(|e| {
-            // 1223 = the user pressed "No" on the permission prompt.
-            if e.code().0 as u32 == 0x8007_04C7 {
-                anyhow!("VB-CABLE was not installed: Windows' permission prompt was declined.")
-            } else {
-                anyhow!("Could not start VB-CABLE's setup: {e}")
-            }
-        })?;
-        if !info.hProcess.is_invalid() {
-            WaitForSingleObject(info.hProcess, INFINITE);
-            let _ = CloseHandle(info.hProcess);
-        }
+    let result = Launch {
+        file: &dir.join(SETUP_EXE),
+        args: "",
+        folder: dir, // the readme says to start the setup from the package's folder
+        as_admin: true,
+        show_window: true,
     }
-    Ok(())
+    .run(None);
+    match result {
+        Ok(_) => Ok(()),
+        Err(LaunchError::Declined) => bail!("VB-CABLE was not installed: Windows' permission prompt was declined."),
+        Err(e) => bail!("Could not start VB-CABLE's setup: {e}"),
+    }
 }
 
 #[cfg(test)]

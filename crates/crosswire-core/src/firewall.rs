@@ -6,16 +6,15 @@
 //! So the app checks for itself and, if needed, fixes it with one Windows permission prompt.
 
 use std::hash::{Hash, Hasher};
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
-use windows::core::{w, BSTR, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+use windows::core::BSTR;
 use windows::Win32::NetworkManagement::WindowsFirewall::*;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
-use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
-use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
-use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+use crate::elevate::{system_dir, Launch, LaunchError};
 
 /// Name of the rule the installer creates. The owner's name is in it so that it can never be mistaken for (or
 /// deleted along with) a rule of some other program that is also called "Crosswire".
@@ -109,42 +108,28 @@ fn check() -> Result<FirewallStatus> {
 pub fn repair() -> Result<()> {
     let exe = exe_path()?;
     let name = own_rule_name(&exe);
+    let system = system_dir();
+    let netsh = system.join("netsh.exe");
+    let rule = format!("{} advfirewall firewall", netsh.display());
     // delete-then-add keeps the rule current if it already existed in an outdated form.
-    let params = format!(
-        "/c \"netsh advfirewall firewall delete rule name=\"{name}\" & netsh advfirewall firewall add rule name=\"{name}\" dir=in action=allow program=\"{exe}\" enable=yes profile=any remoteip=localsubnet\""
+    let args = format!(
+        "/c \"{rule} delete rule name=\"{name}\" & {rule} add rule name=\"{name}\" dir=in action=allow program=\"{exe}\" enable=yes profile=any remoteip=localsubnet\""
     );
-    let params = HSTRING::from(params);
-    unsafe {
-        let mut info = SHELLEXECUTEINFOW {
-            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_NOCLOSEPROCESS,
-            lpVerb: w!("runas"),
-            lpFile: w!("cmd.exe"),
-            lpParameters: PCWSTR(params.as_ptr()),
-            nShow: SW_HIDE.0,
-            ..Default::default()
-        };
-        ShellExecuteExW(&mut info).map_err(|e| {
-            // 1223 = the user pressed "No" on the permission prompt.
-            if e.code().0 as u32 == 0x8007_04C7 {
-                anyhow!("The firewall change was not allowed.")
-            } else {
-                anyhow!("Could not ask Windows for permission: {e}")
-            }
-        })?;
-        let h = info.hProcess;
-        let waited = WaitForSingleObject(h, 30_000);
-        let mut code = 1u32;
-        let _ = GetExitCodeProcess(h, &mut code);
-        let _ = CloseHandle(h);
-        if waited != WAIT_OBJECT_0 {
-            bail!("Timed out while changing the firewall.");
-        }
-        if code != 0 {
-            bail!("The firewall change failed (exit code {code}).");
-        }
+    let result = Launch {
+        file: &system.join("cmd.exe"),
+        args: &args,
+        folder: &system,
+        as_admin: true,
+        show_window: false,
     }
-    Ok(())
+    .run(Some(Duration::from_secs(30)));
+    match result {
+        Ok(None | Some(0)) => Ok(()),
+        Ok(Some(code)) => bail!("The firewall change failed (exit code {code})."),
+        Err(LaunchError::Declined) => bail!("The firewall change was not allowed."),
+        Err(LaunchError::TimedOut) => bail!("Timed out while changing the firewall."),
+        Err(e) => Err(anyhow!("Could not ask Windows for permission: {e}")),
+    }
 }
 
 #[cfg(test)]

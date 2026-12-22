@@ -105,7 +105,7 @@ impl Format {
             dwBitRate: (self.image_bytes() as u64 * 8 * 30).min(u32::MAX as u64) as u32,
             AvgTimePerFrame: FRAME_TIME,
             bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: self.width as i32,
                 biHeight: self.height as i32,
                 biPlanes: 1,
@@ -120,7 +120,7 @@ impl Format {
 
     /// Fill `mt` (its format block allocated with `CoTaskMemAlloc`, as callers free it).
     unsafe fn write_media_type(&self, mt: *mut AM_MEDIA_TYPE) -> Result<()> {
-        let vih = CoTaskMemAlloc(std::mem::size_of::<VIDEOINFOHEADER>()) as *mut VIDEOINFOHEADER;
+        let vih = CoTaskMemAlloc(size_of::<VIDEOINFOHEADER>()) as *mut VIDEOINFOHEADER;
         if vih.is_null() {
             return Err(E_POINTER.into());
         }
@@ -133,7 +133,7 @@ impl Format {
             lSampleSize: self.image_bytes() as u32,
             formattype: FORMAT_VideoInfo,
             pUnk: std::mem::ManuallyDrop::new(None),
-            cbFormat: std::mem::size_of::<VIDEOINFOHEADER>() as u32,
+            cbFormat: size_of::<VIDEOINFOHEADER>() as u32,
             pbFormat: vih as *mut u8,
         });
         Ok(())
@@ -141,7 +141,7 @@ impl Format {
 
     /// A media type allocated as a whole with `CoTaskMemAlloc` (for enumerators and `IAMStreamConfig`).
     unsafe fn new_media_type(&self) -> Result<*mut AM_MEDIA_TYPE> {
-        let mt = CoTaskMemAlloc(std::mem::size_of::<AM_MEDIA_TYPE>()) as *mut AM_MEDIA_TYPE;
+        let mt = CoTaskMemAlloc(size_of::<AM_MEDIA_TYPE>()) as *mut AM_MEDIA_TYPE;
         if mt.is_null() {
             return Err(E_POINTER.into());
         }
@@ -158,7 +158,7 @@ impl Format {
         let mt = mt.as_ref()?;
         if mt.majortype != MEDIATYPE_Video
             || mt.formattype != FORMAT_VideoInfo
-            || (mt.cbFormat as usize) < std::mem::size_of::<VIDEOINFOHEADER>()
+            || (mt.cbFormat as usize) < size_of::<VIDEOINFOHEADER>()
             || mt.pbFormat.is_null()
         {
             return None;
@@ -732,7 +732,7 @@ impl IAMStreamConfig_Impl for OutPin_Impl {
         }
         unsafe {
             picount.write(FORMATS.len() as i32);
-            pisize.write(std::mem::size_of::<VIDEO_STREAM_CONFIG_CAPS>() as i32);
+            pisize.write(size_of::<VIDEO_STREAM_CONFIG_CAPS>() as i32);
         }
         Ok(())
     }
@@ -803,7 +803,7 @@ impl IKsPropertySet_Impl for OutPin_Impl {
         if id != AMPROPERTY_PIN_CATEGORY.0 as u32 {
             return Err(E_PROP_ID_UNSUPPORTED.into());
         }
-        let need = std::mem::size_of::<GUID>() as u32;
+        let need = size_of::<GUID>() as u32;
         unsafe {
             if !returned.is_null() {
                 returned.write(need);

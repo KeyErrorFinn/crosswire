@@ -46,9 +46,10 @@ body { font: 13px var(--font); color: var(--fg); user-select: none; -webkit-user
 }
 .dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--fg-3); }
 .dot[data-tone="live"] { background: var(--ok); box-shadow: 0 0 6px color-mix(in srgb, var(--ok) 70%, transparent); }
-.dot[data-tone="wait"] { background: var(--warn); animation: blink 1.2s steps(2, jump-none) infinite; }
+/* Blinks by a timer in mini.js, not by an endless animation (see .pill-dot in style.css). */
+.dot[data-tone="wait"] { background: var(--warn); }
+.dot[data-tone="wait"].dim { opacity: .25; }
 .dot[data-tone="err"] { background: var(--danger); }
-@keyframes blink { 50% { opacity: .25; } }
 .text { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
 .text strong { font: 700 14px/1.15 var(--head); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .text small { font: 11.5px var(--mono); color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

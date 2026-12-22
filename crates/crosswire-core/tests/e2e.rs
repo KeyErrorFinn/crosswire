@@ -876,3 +876,119 @@ async fn one_pc_follows_two_peers_by_muting() {
         "second PC's tone too weak after the switch"
     );
 }
+
+/// Somebody else guessing PINs must not end a session that is running, but must still be locked out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wrong_pins_do_not_end_a_running_session() {
+    let wav = std::env::temp_dir().join("crosswire-guessing.wav");
+    let mut play_cfg = base_cfg(vec![wav_stream(StreamKind::SystemAudio, &wav)]);
+    play_cfg.pin = Some("616161".into());
+    let (ptx, mut prx) = tokio::sync::mpsc::unbounded_channel();
+    let player = start_listen(play_cfg, ptx);
+    let Some(SessionEvent::Listening { port, .. }) =
+        wait_for(&mut prx, 5, |e| matches!(e, SessionEvent::Listening { .. })).await
+    else {
+        panic!("listener never started");
+    };
+    let addr = format!("127.0.0.1:{port}");
+    let dial = |pin: &str| {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let cfg = base_cfg(vec![tone_stream(StreamKind::SystemAudio, 1000.0)]);
+        (start_connect(cfg, addr.clone(), pin.into(), tx), rx)
+    };
+    let (sender, mut srx) = dial("616161");
+    assert!(wait_for(&mut srx, 10, |e| matches!(e, SessionEvent::Streaming { .. }))
+        .await
+        .is_some());
+
+    // All at once: guesses that overlap must not get past the limit either.
+    let guesses: Vec<_> = (0..8).map(|_| dial("000000")).collect();
+    for (h, mut rx) in guesses {
+        assert!(wait_for(&mut rx, 25, |e| matches!(e, SessionEvent::Stopped { .. }))
+            .await
+            .is_some());
+        h.join().await;
+    }
+    assert!(!sender.is_finished() && !player.is_finished(), "the session was ended");
+    // The right PIN is no use any more either.
+    let (late, mut lrx) = dial("616161");
+    assert!(wait_for(&mut lrx, 25, |e| matches!(e, SessionEvent::Error { .. }))
+        .await
+        .is_some());
+    late.join().await;
+    assert!(!sender.is_finished(), "the newcomer replaced the session");
+
+    sender.stop();
+    sender.join().await;
+    player.join().await;
+}
+
+/// Stop works at every moment: before anything happened, and while the other side never answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_is_never_lost() {
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = silent.local_addr().unwrap().to_string();
+    for wait_ms in [0, 500] {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let cfg = base_cfg(vec![tone_stream(StreamKind::SystemAudio, 1000.0)]);
+        let h = start_connect(cfg, addr.clone(), "123456".into(), tx);
+        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+        h.stop();
+        assert!(
+            wait_for(
+                &mut rx,
+                2,
+                |e| matches!(e, SessionEvent::Stopped { reason } if reason == "stopped")
+            )
+            .await
+            .is_some(),
+            "still dialling after a stop at {wait_ms} ms"
+        );
+        h.join().await;
+    }
+}
+
+/// The other PC comes back with a new PIN: the sender gives up before it uses up that PC's wrong attempts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn redialling_with_an_old_pin_gives_up() {
+    let wav = std::env::temp_dir().join("crosswire-newpin.wav");
+    let port = free_port();
+    let mut play_cfg = base_cfg(vec![wav_stream(StreamKind::SystemAudio, &wav)]);
+    play_cfg.port = port;
+    play_cfg.pin = Some("424242".into());
+    let (ptx, mut prx) = tokio::sync::mpsc::unbounded_channel();
+    let player = start_listen(play_cfg.clone(), ptx);
+    assert!(wait_for(&mut prx, 5, |e| matches!(e, SessionEvent::Listening { .. }))
+        .await
+        .is_some());
+    let (stx, mut srx) = tokio::sync::mpsc::unbounded_channel();
+    let sender = start_connect(
+        base_cfg(vec![tone_stream(StreamKind::SystemAudio, 1000.0)]),
+        format!("127.0.0.1:{port}"),
+        "424242".into(),
+        stx,
+    );
+    assert!(wait_for(&mut srx, 10, |e| matches!(e, SessionEvent::Streaming { .. }))
+        .await
+        .is_some());
+    player.abort();
+    player.join().await;
+
+    play_cfg.pin = Some("535353".into());
+    let (ptx2, _prx2) = tokio::sync::mpsc::unbounded_channel();
+    let player2 = start_listen(play_cfg, ptx2);
+    assert!(
+        wait_for(
+            &mut srx,
+            40,
+            |e| matches!(e, SessionEvent::Error { message } if message.contains("no longer accepts this PIN"))
+        )
+        .await
+        .is_some(),
+        "the sender kept trying the old PIN"
+    );
+    sender.join().await;
+    assert!(!player2.is_finished(), "the new listener was locked out");
+    player2.stop();
+    player2.join().await;
+}

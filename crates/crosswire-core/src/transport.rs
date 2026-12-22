@@ -410,7 +410,8 @@ impl RtcPeer {
                     Some(i) => Wake::Pli(i),
                     None => { self.pli_rx = None; Wake::Timeout }
                 },
-                _ = stop.changed() => Wake::Stop,
+                // Also ready for a stop that came before this point.
+                _ = stop.wait_for(|s| *s) => Wake::Stop,
             };
 
             match wake {
@@ -444,13 +445,11 @@ impl RtcPeer {
                 }
                 Wake::Pli(i) => self.send_pli(i),
                 Wake::Stop => {
-                    if *stop.borrow() {
-                        self.rtc.disconnect();
-                        // Let the final packets (DTLS close alerts, RTCP BYE) out.
-                        let _ = self.poll_all();
-                        self.flush_transmits().await;
-                        return Ok(());
-                    }
+                    self.rtc.disconnect();
+                    // Let the final packets (DTLS close alerts, RTCP BYE) out.
+                    let _ = self.poll_all();
+                    self.flush_transmits().await;
+                    return Ok(());
                 }
                 Wake::Closed => return Ok(()),
             }

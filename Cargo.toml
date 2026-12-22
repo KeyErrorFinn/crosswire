@@ -3,9 +3,22 @@ resolver = "2"
 members = ["crates/crosswire-core", "src-tauri", "crates/crosswire-vcam"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.6.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/KeyErrorFinn/crosswire"
+rust-version = "1.95"
+publish = false
+
+# Lints every crate shares (each opts in with `[lints] workspace = true`); CI runs clippy with warnings as errors.
+[workspace.lints.rust]
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+mem_forget = "warn"
 
 [profile.release]
 lto = "thin"

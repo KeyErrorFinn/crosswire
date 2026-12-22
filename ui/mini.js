@@ -53,7 +53,11 @@ function render() {
 }
 
 listen('mini-state', ({ payload }) => { state = payload; render(); });
-setInterval(renderText, 1000);
+const stillness = matchMedia('(prefers-reduced-motion: reduce)');
+setInterval(() => {
+  renderText();
+  if (!stillness.matches) $('dot').classList.toggle('dim');
+}, 1000);
 
 $('stopBtn').onclick = () => send('stop');
 $('closeBtn').onclick = () => send('dismiss');

@@ -164,12 +164,13 @@ img { display: block; -webkit-user-drag: none; }
 .pill-timer { font: 12.5px var(--mono); color: var(--fg-3); }
 .pill-timer:empty { display: none; }
 .pill[data-tone="idle"] .pill-dot { background: var(--fg-3); }
-.pill[data-tone="wait"] .pill-dot { background: var(--warn); animation: blink 1.2s steps(2, jump-none) infinite; }
+/* Blinks by a timer in app.js: an endless CSS animation is worked out again for every frame, for as long as one waits. */
+.pill[data-tone="wait"] .pill-dot { background: var(--warn); }
+.pill[data-tone="wait"].dim .pill-dot { opacity: .25; }
 .pill[data-tone="live"] { color: var(--fg); }
 .pill[data-tone="live"] .pill-dot { background: var(--ok); }
 .pill[data-tone="err"] { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, var(--line-strong)); }
 .pill[data-tone="err"] .pill-dot { background: var(--danger); }
-@keyframes blink { 50% { opacity: .25; } }
 
 .icon-btn {
   position: relative; display: inline-grid; place-items: center;
@@ -496,8 +497,7 @@ body.session .mic-tools .btn { display: none; }
 
 .section-label { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; font: 600 14.5px var(--head); color: var(--fg-2); }
 .scan { font: 400 12.5px var(--font); color: var(--fg-3); }
-.scan::after { content: "..."; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.5s steps(4, jump-none) infinite; overflow: hidden; vertical-align: bottom; }
-@keyframes dots { 0% { width: 0; } 100% { width: 1.2em; } }
+.scan::after { content: attr(data-dots); display: inline-block; width: 1.2em; text-align: left; }
 
 .peers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-bottom: 18px; }
 .peer {

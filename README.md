@@ -11,41 +11,105 @@
 [Contributing](CONTRIBUTING.md) · [Architecture](docs/ARCHITECTURE.md) · [Common contribution guides](docs/workflows/README.md) ·
 [Discussions](https://github.com/KeyErrorFinn/crosswire/discussions)
 
-**Send your headphones' sound, your microphone and your webcam between PCs, VMs and an Android phone on the same
-network.** Crosswire is a Windows app (and a small Android app) that moves the three things you wear or hold at your desk
-to the machine that needs them: the sound of a virtual machine into your real headphones, your real microphone and
-webcam into the virtual machine, or your phone's camera and microphone into your PC. It runs peer to peer on your own
-network. There is no account, no hosted server and nothing goes through the internet.
+**Your headphones, microphone and webcam, on whichever PC or virtual machine needs them.** Take a call inside a VM with
+your real headset and webcam. Hear a second PC through the headphones you already have on. Use your Android phone as a
+wireless webcam and microphone.
+
+Crosswire is a free, open-source Windows app with an Android companion. It links your machines directly over your own
+network: no account, no cloud server, and nothing goes through the internet.
+
+<p align="center">
+  <a href="assets/screenshots/pc-live.png"><img src="assets/screenshots/pc-live.png" width="860" alt="A running session in a VM: its sound going out, the borrowed microphone and webcam coming in, with level meters, bit rates and the delay of each"></a>
+</p>
+
+**[Download](https://github.com/KeyErrorFinn/crosswire/releases)** ·
+[Get started](#get-started) · [Highlights](#highlights) · [Everything it does](#everything-it-does) ·
+[Safety and privacy](#safety-and-privacy) · [Build it yourself](#build-and-run)
+
+## Highlights
+
+### The mini window: mute from anywhere
+
+Minimise Crosswire and a small bar stays on top of your other windows, with who you're connected to, for how long, live
+levels, a mute key for each stream and Stop. Drag it wherever you like and it remembers the place.
+
+<p align="center">
+  <a href="assets/screenshots/pc-mini-desktop.png"><img src="assets/screenshots/pc-mini-desktop.png" width="860" alt="The mini window floating over another program"></a>
+</p>
+<p align="center">
+  <img src="assets/screenshots/pc-mini.png" width="404" alt="The mini window with everything on">
+  <img src="assets/screenshots/pc-mini-muted.png" width="404" alt="The mini window with the microphone and webcam muted, both keys red">
+</p>
+
+Muting the webcam really closes it: its light goes out, and the other side sees black.
+
+### Several VMs, one headset
+
+Stay connected to more than one VM or remote PC at once. Click into a VM's window and it gets your microphone and
+webcam; the others wait with theirs off. Nothing reconnects when you switch.
+
+<p align="center">
+  <a href="assets/screenshots/pc-follow.png"><img src="assets/screenshots/pc-follow.png" width="860" alt="Two VMs connected at once: the one in front has the microphone and webcam, the other waits"></a>
+</p>
+
+### Three set-ups, one click each
+
+**Lend my devices**, **Borrow devices** or **Use my phone**. PCs on your network appear by themselves, a 6-digit PIN
+pairs them, and every PC you have used is one click away the next time.
+
+<p align="center">
+  <a href="assets/screenshots/pc-home.png"><img src="assets/screenshots/pc-home.png" width="425" alt="The home screen: three set-ups, a switch per stream, saved PCs and PCs found on the network"></a>
+  <a href="assets/screenshots/pc-pairing.png"><img src="assets/screenshots/pc-pairing.png" width="425" alt="Waiting for a PC, with the 6-digit PIN shown"></a>
+</p>
+
+### Your phone as a webcam, microphone or headphones
+
+Scan a QR code and the phone joins in: front or back camera at up to 1080p, a torch, and a photo button that puts a
+full-resolution picture straight on the PC's clipboard.
+
+<p align="center">
+  <a href="assets/screenshots/phone-setup.png"><img src="assets/screenshots/phone-setup.png" width="210" alt="The phone app: use this phone as microphone, webcam or headphones"></a>
+  <a href="assets/screenshots/phone-live.png"><img src="assets/screenshots/phone-live.png" width="210" alt="The phone sending its camera, with mute, flip, photo and sound buttons"></a>
+  <a href="assets/screenshots/phone-sound.png"><img src="assets/screenshots/phone-sound.png" width="210" alt="The phone as microphone and headphones, with a sound trace"></a>
+</p>
+<p align="center">
+  <a href="assets/screenshots/pc-phone.png"><img src="assets/screenshots/pc-phone.png" width="640" alt="The phone set-up on the PC, with three steps and a button that shows the QR code"></a>
+</p>
+
+### And the details
+
+- **Works in the apps you already use.** Teams, Zoom, browsers and OBS see an ordinary camera called "Crosswire Camera"
+  and an ordinary microphone.
+- **Built for low delay,** and it shows you the real number for every stream, measured from one end to the other.
+- **Cleans up your microphone** on your own PC: background noise reduction, even volume, and a level test.
+- **Keeps going.** It reconnects after a network drop, survives an unplugged headset, and can wake a sleeping PC.
+- **Encrypted, and paired by PIN.** Both PCs show the same code, so you know who you're talking to.
+- **Sends one app's sound** instead of everything, at up to 510 kbit/s for music.
+- **Light and dark themes,** and every option in one drawer.
+
+<p align="center">
+  <a href="assets/screenshots/pc-settings.png"><img src="assets/screenshots/pc-settings.png" width="425" alt="Settings: theme, Low delay or Smooth, lip sync, the mini window, several VMs and pairing"></a>
+  <a href="assets/screenshots/pc-light.png"><img src="assets/screenshots/pc-light.png" width="425" alt="The light theme"></a>
+</p>
+
+The pictures show the real interface running a simulated session, with invented names, addresses and numbers and a drawn
+stand-in for the webcam ([how they were made](assets/screenshots/README.md)).
+
+## Get started
+
+1. Install Crosswire on both machines ([Install](#install)).
+2. On the VM or PC that needs a headset and webcam, pick **Borrow devices** and press **Start waiting**. It shows a PIN.
+3. On the PC with the real devices, pick **Lend my devices**, choose the other PC from the list and type the PIN.
+
+In your call, choose **CABLE Output** as the microphone and **Crosswire Camera** as the camera. If the virtual microphone
+is missing, Crosswire shows an **Install VB-CABLE** button.
+
+For a phone, pick **Use my phone** on the PC, press **Show QR code**, and scan it with the Crosswire app.
 
 > **Not affiliated with any other product called "Crosswire", or with Microsoft, Google, VB-Audio, Zoom or the makers of
-> the other tools named here.** Names that live in shared Windows and Android namespaces carry the author's name
-> (`KeyErrorFinn`) so that another program with the same name cannot clash with this one; see
-> [Names that carry the author's name](#names-that-carry-the-authors-name).
+> the other tools named here.** See [Names that carry the author's name](#names-that-carry-the-authors-name).
 
-## Screenshots
-
-These are captures of the interface running against a simulated session, with invented names and addresses and a
-generated stand-in for the webcam picture. They contain no real computer, address or camera
-([provenance](assets/screenshots/README.md)).
-
-<p>
-  <a href="assets/screenshots/pc-home.png"><img src="assets/screenshots/pc-home.png" width="360" alt="Set-up screen: three presets, per-stream Off, Send and Receive switches, and PCs found on the network"></a>
-  <a href="assets/screenshots/pc-live.png"><img src="assets/screenshots/pc-live.png" width="360" alt="A running session with level meters, bit rates, the end-to-end delay of each stream and the received webcam"></a>
-</p>
-<p>
-  <a href="assets/screenshots/pc-pairing.png"><img src="assets/screenshots/pc-pairing.png" width="240" alt="Waiting for a PC, with the 6-digit PIN shown"></a>
-  <a href="assets/screenshots/pc-settings.png"><img src="assets/screenshots/pc-settings.png" width="240" alt="Settings: theme, Low delay or Smooth, the mini window, pairing and start-up"></a>
-  <a href="assets/screenshots/pc-light.png"><img src="assets/screenshots/pc-light.png" width="240" alt="The light theme"></a>
-</p>
-<p>
-  <a href="assets/screenshots/pc-mini.png"><img src="assets/screenshots/pc-mini.png" width="404" alt="The mini window: the other PC, the time, a mute key per stream, and Stop"></a>
-</p>
-<p>
-  <a href="assets/screenshots/phone-setup.png"><img src="assets/screenshots/phone-setup.png" width="160" alt="Phone app before connecting: choose microphone, webcam or headphones"></a>
-  <a href="assets/screenshots/phone-live.png"><img src="assets/screenshots/phone-live.png" width="160" alt="Phone app while connected, with mute, flip camera and torch"></a>
-</p>
-
-## What it does
+## Everything it does
 
 A session carries any mix of three **streams** over one pairing. For each one, one side *sends* and the other *plays*:
 

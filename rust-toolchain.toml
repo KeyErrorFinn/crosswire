@@ -1,0 +1,6 @@
+# Stable on purpose. The key exchange (spake2 0.4) uses curve25519-dalek 4.1.3, whose AVX-512 code has a known bug
+# (RUSTSEC-2026-0620). That code is only compiled in by a nightly compiler, so a nightly build must not be released
+# before spake2 moves to a fixed version.
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]

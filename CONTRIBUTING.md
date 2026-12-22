@@ -25,8 +25,8 @@ Pick the smallest home that fits:
 ## Setting up
 
 You need Windows 11, plus [Rust](https://rustup.rs) (stable, MSVC toolchain), the Visual Studio 2022 Build Tools (C++
-and CMake, because `opus` builds libopus with CMake), and the WebView2 runtime (it ships with Windows 11). For the
-phone app, add the Android SDK (Android Studio installs it) and a JDK 17.
+and CMake, because `opus` builds libopus with CMake), and the WebView2 runtime (it ships with Windows 11). The scripts
+need Python 3 and Node.js. For the phone app, add the Android SDK (Android Studio installs it) and a JDK 17.
 
 ```powershell
 git clone https://github.com/KeyErrorFinn/crosswire.git
@@ -52,6 +52,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 python scripts/check-rules.py
+python scripts/check-csp.py
 ```
 
 `cargo fmt --all` fixes formatting for you. Rust is formatted at 120 columns (`rustfmt.toml`); the interface is plain
@@ -63,6 +64,14 @@ against the real PC code several times:
 ```powershell
 cargo build --release -p crosswire-core --example cli
 node scripts/test-phone-stress.mjs target\release\examples\cli.exe phone-web $env:TEMP\phone-stress "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+```
+
+If you changed the PC app's page, its commands or its security policy, start the built app once under the real policy
+(quit Crosswire first; only one copy runs at a time):
+
+```powershell
+npx --yes "@tauri-apps/cli@2" build --no-bundle --config src-tauri/smoke.conf.json
+node scripts/smoke-app.mjs targetelease\crosswire.exe
 ```
 
 If you changed the Android app: `cd android; .\gradlew.bat :app:assembleDebug :app:lintDebug`.
