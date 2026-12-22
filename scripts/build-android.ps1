@@ -33,7 +33,7 @@ if (-not (Test-Path $props)) {
   $sdk = $env:ANDROID_HOME
   if (-not $sdk) { $sdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
   if (-not (Test-Path $sdk)) { throw "Android SDK not found at $sdk. Install Android Studio or set ANDROID_HOME." }
-  Set-Content $props ('sdk.dir=' + ($sdk -replace '\', '/'))
+  Set-Content $props ('sdk.dir=' + ($sdk -replace '\\', '/'))
 }
 
 Push-Location $android
