@@ -343,6 +343,9 @@ pub(super) struct RxPipeline {
 }
 
 impl RxPipeline {
+    /// Longest gap that is made up, in samples per channel (50 ms).
+    const CONCEALED: u64 = 5 * FRAME_SAMPLES as u64;
+
     fn on_packet(&mut self, p: &RxPacket, c: &Counters) {
         let frame = self.last_n.max(1);
         if let Some(last) = self.last_time {
@@ -352,13 +355,17 @@ impl RxPipeline {
             let gap = ((p.media_time - last) / frame).saturating_sub(1);
             if gap > 0 {
                 c.lost.fetch_add(gap, Ordering::Relaxed);
-                // Conceal short losses; for long gaps let the playout buffer re-sync.
-                if gap <= 5 {
-                    for _ in 0..gap {
+                // Conceal short losses, all of them: a phone's packets can hold more than the 10 ms made up at a time.
+                // Over long gaps the playout buffer re-syncs, but it must know that time passed.
+                let missing = gap * frame;
+                if missing <= Self::CONCEALED {
+                    for _ in 0..missing / FRAME_SAMPLES as u64 {
                         if self.dec.decode(None, &mut self.scratch).is_ok() {
                             self.playout.lock().unwrap().push(&self.scratch[..FRAME_VALUES]);
                         }
                     }
+                } else {
+                    self.playout.lock().unwrap().skipped(missing as usize);
                 }
             }
         }
@@ -392,6 +399,33 @@ mod tests {
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    #[test]
+    fn a_lost_phone_packet_is_made_up_completely() {
+        let mut enc = opus::Encoder::new(48_000, opus::Channels::Stereo, opus::Application::Audio).unwrap();
+        let playout = Arc::new(Mutex::new(Playout::new(Default::default())));
+        let mut rx = RxPipeline {
+            mutes: Default::default(),
+            tuning: Default::default(),
+            kind: StreamKind::Microphone,
+            dec: AudioDecoder::new().unwrap(),
+            playout: playout.clone(),
+            last_time: None,
+            last_n: 0,
+            scratch: vec![0.0; 5760 * 2],
+        };
+        // Packets of 20 ms, as a phone's browser sends them; the third one is lost.
+        for i in [0u64, 1, 3] {
+            let p = RxPacket {
+                stream: 0,
+                data: enc.encode_vec_float(&[0.1; 1920], 1500).unwrap().into(),
+                media_time: i * 960,
+                contiguous: i != 3,
+            };
+            rx.on_packet(&p, &Counters::default());
+        }
+        assert_eq!(playout.lock().unwrap().buffered_frames(), 4 * 960);
     }
 
     /// Feed frame `i`, arriving `late` after its regular moment. Returns arrival to display.

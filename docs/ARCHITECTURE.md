@@ -42,8 +42,8 @@ sends and the other plays. Either side can start the connection.
    WebSocket (port 47801), and every message carries an HMAC-SHA256 over direction, nonce, sequence number and JSON,
    keyed with the pairing code. The same MAC covers the DTLS fingerprints.
 4. **Media.** WebRTC through `str0m`, host candidates only (no STUN or TURN), one media section per stream, DTLS-SRTP.
-   Audio is Opus in 10 ms frames: a 128 kb/s stereo "music" profile for system sound and a 48 kb/s voice profile for
-   the microphone. Video is H.264: on the PC the graphics card's Media Foundation encoder when there is one
+   Audio is Opus in 10 ms frames: a 128 kb/s stereo "music" profile for system sound and a 64 kb/s voice profile for
+   the microphone, both in Opus' low-delay mode (2.5 ms look-ahead). Video is H.264: on the PC the graphics card's Media Foundation encoder when there is one
    (`hwenc.rs`: an asynchronous hardware MFT set to low latency, CBR and no B-frames), else OpenH264; the phone's own
    encoder on Android. A sent microphone can go through `voice.rs` first (RNNoise noise reduction and an automatic
    level with a soft limiter, each switched in the interface). Sent sound can be one app's instead of a whole output
@@ -56,14 +56,18 @@ sends and the other plays. Either side can start the connection.
    one packet and the spread of arrival times over the last few seconds, plus a margin (about 20 ms on a steady
    network; an underrun raises it for a while). Gentle resampling absorbs clock drift, and Opus conceals lost packets.
    **Smooth** mode raises the floor to 60 ms (video: a 120 ms display delay) for Wi-Fi and busy networks.
+   The output device's own buffer is kept at little more than one block; it grows if the device runs dry.
+   A sound packet that has not come after 15 ms counts as lost. Lost video is asked for again (NACK, answered over RTX,
+   which the phone page has to list in its codec preferences), and only if that fails is a keyframe requested.
    Devices sit in a shared slot (`device.rs`) that the capture, render and camera threads watch, so a stream can move
    to another device without reconnecting.
 6. **Delay readout.** Each side measures its own part of every stream and the two exchange them about once a second
    in a `latency` message over the control channel: the sender its capture age (from WASAPI's QPC timestamps) plus the
    encoder's look-ahead or the video encode time, the player its buffer and its output device (queued frames plus the
    stream latency Windows reports). The network part is half the ICE round trip. A peer only gets `latency` messages
-   if its `hello` lists the `latency` feature, so older Crosswire versions and the phone (which would end a session on
-   an unknown message) never see one; their part is then missing and the readout is marked as partial.
+   if its `hello` lists the `latency` feature, so older Crosswire versions (which would end a session on an unknown
+   message) never see one; their part is then missing and the readout is marked as partial. The phone page only sends
+   them: the age of its camera frames plus the encoding time, and for the microphone a lower limit (`at_least`).
 7. **Healing.** If the network drops or a PC sleeps, the listening side keeps its PIN open and the connecting side
    redials (up to about two minutes). Stop, from either side, ends the session for good. Unplugged devices are retried
    every second (silence is sent meanwhile) and the app follows Windows' default device.
@@ -197,5 +201,6 @@ Everything that lives in a namespace shared with other programs carries `KeyErro
 | Unit tests (jitter, codec, wire, phone MACs, firewall parsing, vcam frames) | next to the code | nothing |
 | End-to-end sessions with a synthetic tone, silence and a test card | `crates/crosswire-core/tests/e2e.rs` | nothing |
 | The real phone page against the real PC code | `scripts/test-phone-page.mjs`, `scripts/test-phone-stress.mjs` | Edge |
+| The phone page over a poor network (loss, pauses, little bandwidth): measures, does not judge | `scripts/measure-phone.mjs` | Edge |
 | The phone page in the Android emulator | `scripts/test-android-emulator.mjs` | Android SDK, emulator |
 | Hardware probes | `crates/crosswire-core/examples/{audio,camera}_probe.rs` | audio / camera hardware |

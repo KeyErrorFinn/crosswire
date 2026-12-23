@@ -116,6 +116,11 @@ impl JitterMeter {
         })
     }
 
+    /// `frames` of the sender's sound never arrived; without this, everything after them would look that much late.
+    fn skip(&mut self, frames: usize) {
+        self.audio_s += frames as f64 / SAMPLE_RATE as f64;
+    }
+
     fn jitter_ms(&self) -> f64 {
         self.range().map_or(0.0, |(lo, hi)| (hi - lo) * 1000.0)
     }
@@ -216,6 +221,11 @@ impl Playout {
     /// Frames currently buffered (not counting the fractional position).
     pub fn buffered_frames(&self) -> usize {
         self.q.len()
+    }
+
+    /// `frames` samples per channel were lost and are not made up.
+    pub fn skipped(&mut self, frames: usize) {
+        self.jitter.skip(frames);
     }
 
     /// Push interleaved stereo f32 samples that arrived now.
@@ -366,6 +376,31 @@ impl Playout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lost_sound_does_not_count_as_late() {
+        // 20 ms packets on time, every tenth one missing.
+        let run = |told: bool| {
+            let mut p = Playout::new(PlayoutConfig::default());
+            let start = Instant::now();
+            for i in 0..200u64 {
+                if i % 10 == 9 {
+                    if told {
+                        p.skipped(960);
+                    }
+                } else {
+                    p.push_at(&[0.0; 960 * CHANNELS], start + Duration::from_millis(i * 20));
+                }
+            }
+            p.stats().jitter_ms
+        };
+        assert!(run(true) < 1.0, "{} ms", run(true));
+        assert!(
+            run(false) > 50.0,
+            "the test no longer shows the problem: {} ms",
+            run(false)
+        );
+    }
     use crate::codec::FRAME_VALUES;
 
     fn ramp_block() -> Vec<f32> {

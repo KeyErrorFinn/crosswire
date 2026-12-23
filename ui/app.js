@@ -917,7 +917,7 @@ function delayTitle(s) {
 function renderDelayTile() {
   const all = Object.values(session.totals).filter((x) => x.delay_ms != null);
   const tile = $('liveDelayStat');
-  if (!all.length) { $('liveDelay').textContent = '-'; tile.title = 'Shown once the other side reports its part (older versions and the phone do not).'; return; }
+  if (!all.length) { $('liveDelay').textContent = '-'; tile.title = 'Shown once the other side reports its part (older versions do not).'; return; }
   // The sound is what people notice: show it, the webcam only when no sound flows.
   const audio = all.filter((x) => x.kind !== 'camera');
   const shown = (audio.length ? audio : all).reduce((a, b) => (b.delay_ms > a.delay_ms ? b : a));

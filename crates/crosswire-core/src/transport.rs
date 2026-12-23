@@ -120,6 +120,9 @@ impl RtcPeer {
             .enable_opus(true, false)
             .enable_h264(true)
             .set_reordering_size_audio(4)
+            // Packets hardly ever overtake each other on a local network, so a missing one is lost. Waiting for four
+            // more would take 40 ms, and the microphone's buffer would have to grow to cover that.
+            .set_reordering_timeout_audio(Some(Duration::from_millis(15)))
             .set_reordering_size_video(16)
             // Round trip and loss readings for the delay readout and the video bitrate.
             .set_stats_interval(Some(Duration::from_secs(1)))

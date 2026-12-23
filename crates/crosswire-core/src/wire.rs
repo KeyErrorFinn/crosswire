@@ -111,6 +111,9 @@ pub enum Message {
         capture_ms: Option<f32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         total_ms: Option<f32>,
+        /// The sender could not measure all of its part (a phone's microphone), so the real delay is higher.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        at_least: bool,
     },
     /// "Play a test chime in the sound you send me" (only to a peer that listed [`FEATURE_TEST_SOUND`]).
     TestSound,

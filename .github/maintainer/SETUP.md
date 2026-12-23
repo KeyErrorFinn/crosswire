@@ -21,6 +21,9 @@ Recorded on 2026-12-22: Dependabot alerts are on. Every file version, commit, ta
 searched for personal details and secrets, and none were found. `assets/social-preview.png` still has to be uploaded by
 hand (Settings, General, Social preview): GitHub has no API for it.
 
+Recorded on 2026-12-23: the repository is public and the social preview is uploaded. Private vulnerability reporting,
+secret scanning with push protection, and protection of `master` (as listed below, with admin bypass) are on.
+
 ## Secrets (Settings, Secrets and variables, Actions)
 
 The release workflow signs the Android app with a key held in four repository secrets:

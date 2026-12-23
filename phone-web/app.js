@@ -219,8 +219,27 @@ function preferH264(transceiver) {
   try {
     const caps = RTCRtpReceiver.getCapabilities('video');
     const h264 = caps.codecs.filter((c) => /h264/i.test(c.mimeType));
-    if (h264.length) transceiver.setCodecPreferences(h264);
+    // "rtx" carries packets that are sent again. Without it in the list, a lost packet damages the picture until the
+    // next keyframe, because the PC cannot ask for it.
+    const again = caps.codecs.filter((c) => /\/rtx$/i.test(c.mimeType));
+    if (h264.length) transceiver.setCodecPreferences([...h264, ...again]);
   } catch { /* browser without codec preferences: negotiate whatever matches */ }
+}
+
+/** Highest video bitrate, and the one to begin with (WebRTC would start at 0.3 Mbps, with a small picture). */
+function videoRate() {
+  return prefs.quality === '1080' ? { max: 10_000_000, start: 4_000_000 } : { max: 6_000_000, start: 2_500_000 };
+}
+
+/** What the phone should send, written into the PC's answer: that is where WebRTC takes these two from. */
+function tuneAnswer(sdp) {
+  const start = Math.round(videoRate().start / 1000);
+  return sdp.split(/(?=^m=)/m).map((part) => {
+    // Sound in packets of 10 ms instead of 20: a packet can only leave once all of it is recorded.
+    if (part.startsWith('m=audio')) return part.replace(/\r\n$/, '\r\na=ptime:10\r\n');
+    if (part.startsWith('m=video')) return part.replace(/^(a=fmtp:\d+ .*profile-level-id=[^\r]*)/gm, `$1;x-google-start-bitrate=${start}`);
+    return part;
+  }).join('');
 }
 
 function gatheringDone(pc, ms = 2000) {
@@ -290,7 +309,7 @@ async function startSession(hosts, port, code) {
         try {
           const p = t.sender.getParameters();
           p.encodings = p.encodings?.length ? p.encodings : [{}];
-          p.encodings[0].maxBitrate = 4_000_000;
+          p.encodings[0].maxBitrate = videoRate().max;
           p.degradationPreference = 'maintain-framerate';
           await t.sender.setParameters(p);
         } catch { /* optional tuning */ }
@@ -313,7 +332,7 @@ async function startSession(hosts, port, code) {
   const answer = await ctl.recv(10000);
   if (answer.type === 'error') throw new Error(answer.message);
   if (answer.type !== 'answer') throw new Error('Unexpected reply from the PC.');
-  await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
+  await pc.setRemoteDescription({ type: 'answer', sdp: tuneAnswer(answer.sdp) });
 
   return s;
 }
@@ -365,6 +384,7 @@ function watch(s) {
         if (r.type === 'inbound-rtp') recv += r.bytesReceived || 0;
         if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.nominated) rtt = r.currentRoundTripTime ?? rtt;
       });
+      reportDelay(s, rep);
       const now = performance.now();
       const dt = (now - last.t) / 1000;
       const kbps = (a, b) => Math.max(0, Math.round(((a - b) * 8) / dt / 1000));
@@ -376,6 +396,43 @@ function watch(s) {
     } catch { /* connection going away */ }
   }, 1000);
   return done;
+}
+
+/** Tell the PC how long the phone's own part takes, for its delay readout (only PCs that know the message). */
+function reportDelay(s, rep) {
+  if (!s.features.includes('latency')) return;
+  const send = (kind, ms, atLeast) => {
+    if (ms > 0 && ms < 2000) s.ctl.send({ type: 'latency', kind, capture_ms: Math.round(ms), at_least: atLeast }).catch(() => {});
+  };
+  // One packet of sound plus what the Opus encoder looks ahead. The phone does not say how long its microphone and
+  // echo cancelling take beyond the buffer it reports, so this is a lower limit.
+  if (s.tracks.audio) send('microphone', (s.tracks.audio.getSettings().latency || 0) * 1000 + 10 + 6.5, true);
+  if (s.tracks.video && s.cameraAge != null) {
+    let encode = 0;
+    rep.forEach((r) => {
+      if (r.type !== 'outbound-rtp' || r.kind !== 'video') return;
+      const was = s.encoded || { time: 0, frames: 0 };
+      const frames = r.framesEncoded - was.frames;
+      if (frames > 0) encode = ((r.totalEncodeTime - was.time) / frames) * 1000;
+      s.encoded = { time: r.totalEncodeTime, frames: r.framesEncoded };
+    });
+    send('camera', s.cameraAge + encode, false);
+  }
+}
+
+/** Keep `s.cameraAge`: how old the camera's frames are when they reach the page, in ms. */
+function watchCameraAge(s) {
+  const view = $('selfView');
+  if (!view.requestVideoFrameCallback) return;
+  const next = () => view.requestVideoFrameCallback((now, frame) => {
+    if (s.ended) return;
+    if (frame.captureTime) {
+      const age = Math.max(0, performance.now() - frame.captureTime);
+      s.cameraAge = s.cameraAge == null ? age : s.cameraAge + (age - s.cameraAge) / 10;
+    }
+    next();
+  });
+  next();
 }
 
 async function teardown(s, sayBye) {
@@ -436,6 +493,7 @@ function showLive(s) {
   $('stage').classList.toggle('has-video', !!video);
   if (video) {
     showSelf(video);
+    watchCameraAge(s);
   }
   updateTorch(s);
   $('liveTime').textContent = '0:00';

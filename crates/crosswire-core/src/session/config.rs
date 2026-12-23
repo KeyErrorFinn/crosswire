@@ -13,7 +13,7 @@ use crate::wire::{Role, StreamIntent, StreamKind};
 use super::DEFAULT_PORT;
 
 const MUSIC_BITRATE: i32 = 128_000;
-const VOICE_BITRATE: i32 = 48_000;
+const VOICE_BITRATE: i32 = 64_000;
 
 #[derive(Debug, Clone)]
 pub enum SourceKind {

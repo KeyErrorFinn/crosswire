@@ -138,7 +138,8 @@ impl Control {
                 kind,
                 capture_ms,
                 total_ms,
-            } => self.delays.set_peer_delay(kind, capture_ms, total_ms),
+                at_least,
+            } => self.delays.set_peer_delay(kind, capture_ms, total_ms, at_least),
             _ => {}
         }
         Ok(())

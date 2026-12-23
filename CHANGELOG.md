@@ -6,6 +6,15 @@ that changes what people see.
 
 ## Unreleased
 
+- **Phone, fixed: stutter and a broken picture on Wi-Fi.** Lost pieces of the picture were never sent again, so each one
+  spoiled it until the next full picture. Now the phone sends them again.
+- **Phone: a better picture.** It starts near full size instead of small and blurry, and may use up to 6 Mbps at 720p and
+  10 Mbps at 1080p (before: 4 Mbps).
+- **Phone: less microphone delay.** Sound is sent every 10 ms instead of every 20, and a lost packet no longer makes
+  the PC hold back everything after it.
+- **Less sound delay on the PC.** Crosswire keeps less sound waiting in Windows' output (about 10 ms less), and the Opus
+  encoder works in its low-delay mode (4 ms less). The microphone is sent at 64 kbps instead of 48.
+- The delay shown for a phone now includes the phone's own part. A "+" means that not all of it can be measured.
 - **Phone:** the app icon has more space around the wires, so they no longer reach the edge of a round icon.
 
 ## 0.6.2 - 2026-12-22

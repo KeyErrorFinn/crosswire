@@ -187,6 +187,18 @@ fn f32_format() -> WaveFormat {
     WaveFormat::new(32, 32, SampleType::Float, SAMPLE_RATE as usize, CHANNELS, None)
 }
 
+/// Ask Windows to run this thread ahead of ordinary work, as audio programs do, so that a busy program does not make it
+/// miss its turn. Ends with the thread.
+fn raise_priority() {
+    use windows::core::w;
+    use windows::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
+    let mut task = 0;
+    // SAFETY: a constant string and a valid integer to write to.
+    if let Err(e) = unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task) } {
+        tracing::debug!("audio thread priority: {e}");
+    }
+}
+
 fn bytes_to_f32(bytes: &[u8], out: &mut [f32]) {
     for (o, b) in out.iter_mut().zip(bytes.as_chunks::<4>().0) {
         *o = f32::from_le_bytes(*b);
@@ -445,6 +457,7 @@ fn capture_loop(
     latency: &Gauge,
 ) -> Result<Restart> {
     let _ = initialize_mta();
+    raise_priority();
     let (client, follow_default) = open_capture_client(source, &device_id)?;
     let event = client.set_get_eventhandle().map_err(|e| anyhow!("event handle: {e}"))?;
     let capture = client
@@ -862,8 +875,9 @@ fn render_loop(
     .map_err(|e| anyhow!("open render device: {e}"))?;
 
     let mut client = device.get_iaudioclient().map_err(|e| anyhow!("audio client: {e}"))?;
+    raise_priority();
     let fmt = f32_format();
-    let (_def, min_period) = client.get_device_period().map_err(|e| anyhow!("period: {e}"))?;
+    let (period, min_period) = client.get_device_period().map_err(|e| anyhow!("period: {e}"))?;
     let mode = StreamMode::EventsShared {
         autoconvert: true,
         buffer_duration_hns: min_period,
@@ -880,12 +894,23 @@ fn render_loop(
         .map(|hns| hns as f32 / 10_000.0)
         .unwrap_or(0.0);
 
+    // Windows takes one block at a time out of a buffer that holds more, and all that waits in there is delay. So keep
+    // little more than a block, and add to that when the device ran dry.
+    let block = (period * SAMPLE_RATE as i64 / 10_000_000).max(1) as usize;
+    let room = client.get_buffer_size().map_err(|e| anyhow!("buffer size: {e}"))? as usize;
+    let mut keep = (block + block / 4).min(room);
+    let mut started = false;
+
     let mut pcm: Vec<f32> = Vec::new();
     let mut bytes: Vec<u8> = Vec::new();
     let mut fill = |client: &wasapi::AudioClient| -> Result<()> {
-        let frames = client
-            .get_available_space_in_frames()
-            .map_err(|e| anyhow!("space: {e}"))? as usize;
+        let queued = client.get_current_padding().map_err(|e| anyhow!("padding: {e}"))? as usize;
+        if started && queued == 0 && keep < room {
+            keep = (keep + block / 4).min(room);
+            tracing::debug!("output ran dry: keeping {keep} frames");
+        }
+        started = true;
+        let frames = keep.saturating_sub(queued);
         if frames == 0 {
             return Ok(());
         }

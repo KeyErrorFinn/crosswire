@@ -56,6 +56,8 @@ pub(super) struct PathDelays {
 struct PeerDelay {
     capture_ms: Option<f32>,
     total_ms: Option<f32>,
+    /// The peer could not measure all of its part.
+    at_least: bool,
 }
 
 impl PathDelays {
@@ -71,11 +73,18 @@ impl PathDelays {
     }
 
     /// Each reading carries one of the two values; the other one is kept.
-    pub(super) fn set_peer_delay(&self, kind: StreamKind, capture_ms: Option<f32>, total_ms: Option<f32>) {
+    pub(super) fn set_peer_delay(
+        &self,
+        kind: StreamKind,
+        capture_ms: Option<f32>,
+        total_ms: Option<f32>,
+        at_least: bool,
+    ) {
         let mut all = self.peer.lock().unwrap();
         let d = &mut all[Mutes::slot(kind)];
         d.capture_ms = capture_ms.or(d.capture_ms);
         d.total_ms = total_ms.or(d.total_ms);
+        d.at_least = at_least;
     }
 
     fn peer_delay(&self, kind: StreamKind) -> PeerDelay {
@@ -162,7 +171,10 @@ fn snapshot(r: &Running, last: &mut (u64, u64), delays: &PathDelays, tuning: &Tu
                 network_ms,
                 buffer_ms: Some(buffer_ms),
                 output_ms,
-                partial: peer.capture_ms.is_none() || network_ms.is_none() || (!camera && output_ms.is_none()),
+                partial: peer.capture_ms.is_none()
+                    || peer.at_least
+                    || network_ms.is_none()
+                    || (!camera && output_ms.is_none()),
             };
             let total = parts.sender_ms.unwrap_or(0.0)
                 + parts.network_ms.unwrap_or(0.0)
@@ -201,6 +213,7 @@ fn latency_message(s: &StatsSnapshot) -> Option<Message> {
         kind: s.kind,
         capture_ms,
         total_ms,
+        at_least: false,
     })
 }
 
@@ -233,8 +246,8 @@ mod tests {
     #[test]
     fn peer_readings_complete_each_other() {
         let delays = PathDelays::default();
-        delays.set_peer_delay(StreamKind::Microphone, Some(12.0), None);
-        delays.set_peer_delay(StreamKind::Microphone, None, Some(80.0));
+        delays.set_peer_delay(StreamKind::Microphone, Some(12.0), None, false);
+        delays.set_peer_delay(StreamKind::Microphone, None, Some(80.0), false);
         let d = delays.peer_delay(StreamKind::Microphone);
         assert_eq!((d.capture_ms, d.total_ms), (Some(12.0), Some(80.0)));
         assert!(delays.peer_delay(StreamKind::Camera).total_ms.is_none());

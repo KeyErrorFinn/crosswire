@@ -27,17 +27,20 @@ pub struct AudioEncoder {
 pub enum Profile {
     /// System audio / music: full bandwidth, e.g. 128 kbps.
     Music(i32),
-    /// Microphone speech: voice-optimised, e.g. 48 kbps.
+    /// Microphone speech, e.g. 64 kbps.
     Voice(i32),
 }
 
 impl AudioEncoder {
     pub fn new(profile: Profile) -> Result<Self> {
-        let (app, signal, bitrate) = match profile {
-            Profile::Music(b) => (Application::Audio, Signal::Music, b),
-            Profile::Voice(b) => (Application::Voip, Signal::Voice, b),
+        let (signal, bitrate) = match profile {
+            Profile::Music(b) => (Signal::Music, b),
+            Profile::Voice(b) => (Signal::Voice, b),
         };
-        let mut enc = Encoder::new(SAMPLE_RATE, Channels::Stereo, app).context("create opus encoder")?;
+        // The low-delay mode looks 2.5 ms ahead instead of 6.5. What it leaves out is Opus' speech coder, which is for
+        // bitrates far below ours.
+        let mut enc =
+            Encoder::new(SAMPLE_RATE, Channels::Stereo, Application::LowDelay).context("create opus encoder")?;
         enc.set_bitrate(Bitrate::Bits(bitrate))?;
         enc.set_vbr(true)?;
         enc.set_vbr_constraint(true)?;
