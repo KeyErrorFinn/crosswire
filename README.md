@@ -202,7 +202,7 @@ The phone then shows up on the PC as a normal virtual microphone (through VB-Cab
 
 - Big role tiles (microphone, webcam, headphones), front or back camera, 720p or 1080p, one-tap reconnect to the last PC,
   and a live screen with mute, camera off, flip camera, torch and PC-sound mute. A sound visualiser shows when there is no
-  camera. Hold the phone sideways for a widescreen picture.
+  camera. Hold the phone sideways for a widescreen picture; the screen turns with it while connected.
 - Mute and Stop in the notification, and a Quick Settings tile that mutes the microphone.
 - **Document camera:** the camera button on the live screen takes a full-resolution photo; the PC copies it to the
   clipboard and saves it in Pictures\Crosswire.

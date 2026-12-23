@@ -14,7 +14,7 @@ const PKG = 'dev.keyerrorfinn.crosswire.phone';
 
 const CODE = 'ABCDEFGHIJKLMNOP';
 const cli = spawn(cliExe, ['phone', '--system', 'send', '--system-tone', '--mic', 'play', '--mic-wav', wav,
-  '--camera', 'play', '--camera-file', nv12, '--code', CODE, '--port', '47811', '--seconds', '40'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  '--camera', 'play', '--camera-file', nv12, '--code', CODE, '--port', '47811', '--seconds', '70'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let cliOut = '';
 cli.stdout.on('data', (d) => (cliOut += d));
 cli.stderr.on('data', (d) => (cliOut += d));
@@ -57,6 +57,10 @@ try {
   out.hostField = await evalJS("document.getElementById('host').value");
   out.androidBridge = await evalJS('typeof window.Android');
   await evalJS("document.getElementById('camSend').checked = true; document.getElementById('hear').checked = true; document.getElementById('camSend').onchange()");
+  // Held sideways (gravity along the long side): the set-up screen has to stay upright.
+  const hold = async (gravity) => { sh('emu', 'sensor', 'set', 'acceleration', gravity); await sleep(3000); return evalJS("innerWidth > innerHeight ? 'sideways' : 'upright'"); };
+  out.setupHeldSideways = await hold('9.81:0:0');
+  out.cameraRates = await evalJS('Android.cameraRates()');
   await evalJS("document.getElementById('connectBtn').click()");
 
   let state = '';
@@ -70,6 +74,10 @@ try {
   out.phoneStats = await evalJS("[...document.querySelectorAll('#stats div')].map(d => d.textContent).join(' ; ')");
   out.phoneLog = await evalJS("[...document.querySelectorAll('#log div')].map(d => d.textContent).join(' || ')");
   out.service = sh('shell', 'dumpsys', 'activity', 'services', PKG).split('\n').filter((l) => /isForeground|foregroundServiceType|ServiceRecord/.test(l)).slice(0, 4).join(' / ');
+  out.liveHeldSideways = await hold('9.81:0:0');
+  fs.writeFileSync(path.join(outDir, 'sideways.png'), execFileSync(adb, ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 26 }));
+  out.liveHeldUpright = await hold('0:9.81:0');
+  await hold('9.81:0:0');
   // put the app in the background and make sure the stream carries on (foreground service)
   sh('shell', 'input', 'keyevent', 'KEYCODE_HOME');
   await sleep(6000);
@@ -77,6 +85,10 @@ try {
   await evalJS("document.getElementById('stopBtn').click()");
   await sleep(1500);
   out.stateAfterStop = await evalJS("document.getElementById('state').textContent");
+  sh('shell', 'am', 'start', '-n', `${PKG}/.MainActivity`); // back on screen
+  await sleep(2000);
+  out.stoppedHeldSideways = await hold('9.81:0:0');
+  await hold('0:9.81:0');
 } catch (e) {
   out.error = String(e && e.stack || e);
 } finally {

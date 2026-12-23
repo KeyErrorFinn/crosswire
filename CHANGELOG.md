@@ -6,6 +6,15 @@ that changes what people see.
 
 ## Unreleased
 
+## 1.0.0 - 2026-12-23
+
+The first official release.
+
+- **Phone: made for holding sideways.** While connected, the picture fills the height of the screen with the buttons
+  beside it. The screen only turns while connected; the set-up screen stays upright.
+- **Phone, fixed:** on the set-up screen, a stream that was switched off still showed a filled check mark.
+- **Phone:** the note about a slow camera now says that darkness is the probable cause, instead of the certain one.
+
 ## 0.6.4 - 2026-12-23
 
 - **Crosswire tells you about new versions.** At start it looks on GitHub for a newer release and shows a notice that

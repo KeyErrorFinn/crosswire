@@ -9,6 +9,7 @@
 //                            (a pairing link opened from outside comes through window.onPairingLink(text))
 //   setStreaming(bool)       start/stop the foreground service that keeps capture alive with the screen off
 //   setMicState(has, muted)  for the notification's Mute button and the Quick Settings tile
+//   setRotation(bool)        let the screen turn sideways (only while connected)
 //   deviceName()             friendly name of the phone
 //   cameraRates()            the [lowest, highest] frame rates each camera can be held to, as JSON by facing mode
 // The app calls window.onNativeAction("mute" | "stop") for the notification and tile buttons.
@@ -377,6 +378,7 @@ function watch(s) {
         setState('Streaming', 'ok', 'Connected to ' + s.peerName);
         if (!s.since) s.since = Date.now();
         android?.setStreaming?.(true);
+        android?.setRotation?.(true); // stays on while reconnecting, so the screen does not flip back and forth
         rememberPc(s);
       } else if (st === 'disconnected') {
         setState('Connection interrupted...', 'warn', 'Waiting for it to recover');
@@ -434,8 +436,8 @@ function watchLight(s, rep) {
   if (s.slowFor < 8) return;
   s.toldDark = true;
   const light = $('torchBtn').hidden ? 'More light' : 'More light (or the Light button)';
-  log(`It is dark here, so the camera only takes ${Math.round(fps)} pictures a second. ${light} makes it smoother.`);
-  toast(`It is dark here, so the camera slows down. ${light} makes it smoother.`);
+  log(`The camera only takes ${Math.round(fps)} pictures a second, probably because it is dark here. ${light} may help.`);
+  toast(`The camera is slow, probably because it is dark here. ${light} may help.`);
 }
 
 /** Tell the PC how long the phone's own part takes, for its delay readout (only PCs that know the message). */
@@ -788,6 +790,8 @@ function setRunning(on) {
     const el = $(id); if (el) el.disabled = on;
   }
   $('stopBtn').disabled = !on;
+  document.body.classList.toggle('live', on);
+  if (!on) android?.setRotation?.(false);
   $('setupView').hidden = on;
   $('status').hidden = !on;
   $('topChip').hidden = !on;

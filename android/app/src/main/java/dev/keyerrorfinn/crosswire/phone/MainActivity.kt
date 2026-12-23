@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -52,6 +53,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        allowRotation(false)
 
         val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         WebView.setWebContentsDebuggingEnabled(debuggable)
@@ -121,6 +123,16 @@ class MainActivity : Activity() {
         }
 
         web.loadUrl(START_URL + linkQuery(intent))
+    }
+
+    /**
+     * The set-up screen is upright. While connected the screen follows how the phone is held, also when the phone's own
+     * auto-rotate is off, as in a camera app: sideways gives the PC a widescreen picture.
+     */
+    @SuppressLint("SourceLockedOrientationActivity")
+    private fun allowRotation(on: Boolean) {
+        requestedOrientation =
+            if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     }
 
     /** System bars blend into the page: its background colour, dark or light icons to match. */
@@ -261,6 +273,9 @@ class MainActivity : Activity() {
                 if (on) startForegroundService(i) else stopService(i)
             }
         }
+
+        @JavascriptInterface
+        fun setRotation(on: Boolean) = runOnUiThread { allowRotation(on) }
 
         /** Whether the phone sends its microphone, and whether it is muted: for the notification and the tile. */
         @JavascriptInterface
