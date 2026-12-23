@@ -6,6 +6,8 @@ that changes what people see.
 
 ## Unreleased
 
+## 0.6.3 - 2026-12-23
+
 - **Phone, fixed: stutter and a broken picture on Wi-Fi.** Lost pieces of the picture were never sent again, so each one
   spoiled it until the next full picture. Now the phone sends them again.
 - **Phone: a better picture.** It starts near full size instead of small and blurry, and may use up to 6 Mbps at 720p and
