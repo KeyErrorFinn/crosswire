@@ -13,6 +13,7 @@ pub mod jitter;
 pub mod net;
 pub mod phone;
 pub mod photo;
+pub mod release;
 pub mod service;
 pub mod session;
 pub mod system;

@@ -526,7 +526,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "crosswire"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "anyhow",
  "crosswire-core",
@@ -541,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "crosswire-core"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -573,7 +573,7 @@ dependencies = [
 
 [[package]]
 name = "crosswire-vcam"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "windows",
  "windows-core",

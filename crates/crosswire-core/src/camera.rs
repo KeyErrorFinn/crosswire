@@ -32,6 +32,8 @@ pub struct Frame<'a> {
     pub nv12: &'a [u8],
     /// Capture time in 100 ns units (device clock).
     pub timestamp_100ns: i64,
+    /// How long ago the camera took the picture, in ms, if its driver says so.
+    pub age_ms: Option<f32>,
     /// Colour matrix / range the camera's NV12 uses (see `video::CANONICAL` for what the rest of
     /// the program expects).
     pub color: ColorInfo,
@@ -297,6 +299,7 @@ fn black_frames(
             height: h,
             nv12: &black,
             timestamp_100ns: n * period.as_nanos() as i64 / 100,
+            age_ms: None,
             color: CANONICAL,
         });
         n += 1;
@@ -421,12 +424,26 @@ fn capture_loop(
                 height: h,
                 nv12: &buf,
                 timestamp_100ns: ts,
+                age_ms: picture_age_ms(&sample),
                 color,
             });
         }
         let _ = source.Shutdown();
     }
     Ok(false)
+}
+
+/// How long ago the camera took this picture. The driver stamps it with Windows' performance counter in 100 ns units,
+/// the clock `MFGetSystemTime` reads [V: Microsoft's documentation of both; I: not every driver does it].
+fn picture_age_ms(sample: &IMFSample) -> Option<f32> {
+    // SAFETY: plain calls on a live object.
+    let (taken, now) = unsafe {
+        let taken = sample.GetUINT64(&MFSampleExtension_DeviceReferenceSystemTime).ok()?;
+        (taken as i64, MFGetSystemTime())
+    };
+    let ms = (now - taken) as f32 / 10_000.0;
+    // Anything else is a driver with another clock.
+    (0.0..1000.0).contains(&ms).then_some(ms)
 }
 
 #[cfg(test)]

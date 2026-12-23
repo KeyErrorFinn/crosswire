@@ -5,6 +5,7 @@
 //            start_listen{streams,pin?}, start_phone{streams,code?}, start_connect{streams,addr,pin}, stop_session,
 //            set_muted{kind,muted}, set_device{kind,deviceId}, set_volume{kind,percent}, set_latency_mode{smooth},
 //            set_mic_processing{denoise,autoLevel}, start_mic_test{deviceId}, stop_mic_test, preview_ack, start_discovery,
+//            newest_release -> {version,newer}, open_release_page,
 //            set_mini{wanted,always}, show_main, fit_window{width,height}, grow_window{height} -> changed, set_lip_sync{on}, test_sound, request_update, run_update{path},
 //            network_check{ip}, peer_mac{ip}, wake_pc{mac}, mic_users{device}, set_tray_menu{menu:{pcs:[{id,name}],live,micMuted}},
 //            service_status, set_service{on,streams,pin},
@@ -69,6 +70,8 @@ const settings = {
   follow: false,             // "Follow the window in front": several PCs at once
   followHearAll: false,
   followOnlyFront: false,
+  checkUpdates: true,        // look for a newer release on GitHub at start
+  hiddenRelease: null,       // the version whose notice was closed
 };
 
 /** Returns true when nothing was saved before (the first start of Crosswire on this PC). */
@@ -911,7 +914,7 @@ function delayTitle(s) {
   const known = parts.filter(Boolean);
   if (known.length) t += ` (${known.join(', ')})`;
   if (s.role === 'send') t += '. Measured by the other side.';
-  if (d.partial) t += '. The other side does not report every part, so the real delay is a little higher.';
+  if (d.partial) t += '. Not every part can be measured, so the real delay is a little higher.';
   return t;
 }
 function renderDelayTile() {
@@ -1136,6 +1139,34 @@ function renderUpdate() {
   }
 }
 let myVersion = '';
+
+// A newer release on GitHub: a notice under the title bar that opens its page. Looked for at start (Settings > Updates).
+let newestRelease = null;
+function renderRelease() {
+  const r = newestRelease;
+  $('releaseBanner').hidden = !r?.newer || settings.hiddenRelease === r.version;
+  if (!r) return;
+  $('releaseTitle').textContent = `Crosswire ${r.version} is out.`;
+  $('releaseState').textContent = r.newer ? `Version ${r.version} is out` : 'You have the newest version';
+  $('releaseCheckBtn').textContent = r.newer ? 'Get it' : 'Check now';
+}
+async function checkRelease(asked) {
+  const b = $('releaseCheckBtn');
+  b.disabled = true;
+  try {
+    newestRelease = await invoke('newest_release');
+    renderRelease();
+  } catch (e) {
+    // At start a PC without internet is nothing to bother anyone with.
+    if (asked) $('releaseState').textContent = String(e);
+  }
+  b.disabled = false;
+}
+function openReleasePage() { invoke('open_release_page').catch((e) => log(String(e), 'warn')); }
+$('releaseBtn').onclick = openReleasePage;
+$('releaseHideBtn').onclick = () => { settings.hiddenRelease = newestRelease?.version ?? null; saveSettings(); renderRelease(); };
+$('releaseCheckBtn').onclick = () => (newestRelease?.newer ? openReleasePage() : checkRelease(true));
+$('checkUpdates').onchange = (e) => { settings.checkUpdates = e.target.checked; saveSettings(); };
 
 // Test sound: a short chime in the sound this PC sends (heard on the other side), or asked from the other side.
 function renderTestSound() {
@@ -1575,6 +1606,7 @@ new ResizeObserver(growToFit).observe($('layout'));
   $('quality').value = settings.quality === '1080p' ? '1080p' : '720p';
   $('soundQuality').value = ['high', 'max'].includes(settings.soundQuality) ? settings.soundQuality : 'standard';
   $('lipSync').checked = settings.lipSync !== false;
+  $('checkUpdates').checked = settings.checkUpdates !== false;
   $('follow').checked = !!settings.follow;
   $('followHearAll').checked = !!settings.followHearAll;
   $('followOnlyFront').checked = !!settings.followOnlyFront;
@@ -1625,6 +1657,7 @@ new ResizeObserver(growToFit).observe($('layout'));
   }, 3000);
   try { await invoke('start_discovery'); } catch (e) { log('Network discovery unavailable: ' + e, 'warn'); }
   setPill('idle', 'Ready');
+  if (settings.checkUpdates !== false) checkRelease(false);
 
   // Automatic start (Settings > Start-up).
   if (settings.startup === 'listen') startListen();

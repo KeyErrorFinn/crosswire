@@ -190,6 +190,8 @@ img { display: block; -webkit-user-drag: none; }
   border-radius: 10px; background: var(--surface);
 }
 .banner > .i { color: var(--warn); }
+.banner.news { border-color: var(--line); border-left-color: var(--amber); }
+.banner.news > .i { color: var(--amber); }
 .banner div { flex: 1; color: var(--fg-2); }
 .banner strong { color: var(--fg); font-weight: 600; }
 

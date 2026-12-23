@@ -6,7 +6,10 @@ private, local and safe to run on people's own computers. `python scripts/check-
 ## Local and private
 
 - **Nothing leaves the network.** There is no hosted server, account, cloud relay, STUN or TURN server. Sessions use
-  host candidates on the local network only. No telemetry, analytics, crash reporting or update pings.
+  host candidates on the local network only. No telemetry, analytics or crash reporting.
+  The one call to the internet is the PC app's update check: a single plain HTTPS request to GitHub's public release
+  API at start-up, or when someone presses "Check now". It sends no identifier, downloads and installs nothing, and one
+  switch in Settings turns it off.
 - **Nothing is accepted before pairing.** The PC-to-PC session needs the 6-digit PIN (SPAKE2); the phone needs the
   random pairing code from the QR code. Unpaired peers get no audio, no picture and no data. Failed attempts are
   limited (five wrong PINs lock the listener out).

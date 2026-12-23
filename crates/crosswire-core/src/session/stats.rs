@@ -1,7 +1,7 @@
 //! Twice a second: levels, rates and delays of every running stream, for the app and (the delays) for the peer.
 //! Lip sync lives here too, because it compares those delays.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -32,10 +32,12 @@ pub(super) struct Running {
     pub(super) counters: Arc<Counters>,
     pub(super) meter: Arc<Meter>,
     pub(super) playout: Arc<Mutex<Playout>>,
-    /// Sent streams: capture delay (audio, from WASAPI timestamps) or encode time (video).
+    /// Sent streams: from capture to encoded (WASAPI timestamps for sound, the camera's for video).
     pub(super) source_ms: Arc<Gauge>,
     /// Sent audio: the encoder's look-ahead, a fixed part of the delay.
     pub(super) fixed_ms: f32,
+    /// Sent streams: `source_ms` misses a part that could not be measured.
+    pub(super) source_partial: Arc<AtomicBool>,
     /// Received audio: delay of the output device.
     pub(super) output_ms: Arc<Gauge>,
     pub(super) encoder: Option<String>,
@@ -160,6 +162,7 @@ fn snapshot(r: &Running, last: &mut (u64, u64), delays: &PathDelays, tuning: &Tu
             let parts = DelayParts {
                 sender_ms: r.source_ms.get().map(|ms| ms + r.fixed_ms),
                 network_ms,
+                partial: r.source_partial.load(Ordering::Relaxed),
                 ..Default::default()
             };
             (peer.total_ms, parts)
@@ -213,7 +216,7 @@ fn latency_message(s: &StatsSnapshot) -> Option<Message> {
         kind: s.kind,
         capture_ms,
         total_ms,
-        at_least: false,
+        at_least: s.delay.partial,
     })
 }
 

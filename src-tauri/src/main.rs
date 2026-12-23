@@ -143,6 +143,8 @@ fn main() {
             system::cable_setup_available,
             system::install_cable,
             system::virtual_camera_installed,
+            system::newest_release,
+            system::open_release_page,
             system::device_name,
             system::virtual_machine,
             system::start_discovery,

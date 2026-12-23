@@ -40,7 +40,8 @@ pub(super) fn start_camera(s: StreamSetup) -> Result<Started> {
         bitrate: v.bitrate_bps,
         allowed_bps: s.allowed_bps.clone(),
         keyframe: s.keyframe,
-        encode_ms: running.source_ms.clone(),
+        source_ms: running.source_ms.clone(),
+        source_partial: running.source_partial.clone(),
         mutes: s.cfg.mutes.clone(),
         black: Vec::new(),
     };
@@ -49,7 +50,7 @@ pub(super) fn start_camera(s: StreamSetup) -> Result<Started> {
             v.width,
             v.height,
             v.fps,
-            move |nv12: &[u8]| sender.on_frame(nv12, v.width, v.height),
+            move |nv12: &[u8]| sender.on_frame(nv12, v.width, v.height, Some(0.0)),
         )),
         _ => {
             let mut converted = Vec::new();
@@ -66,7 +67,7 @@ pub(super) fn start_camera(s: StreamSetup) -> Result<Started> {
                     } else {
                         f.nv12
                     };
-                    sender.on_frame(nv12, f.width, f.height);
+                    sender.on_frame(nv12, f.width, f.height, f.age_ms);
                 },
                 s.problems.on_warning(),
                 s.problems.on_failure("Camera error: "),
@@ -152,14 +153,17 @@ struct CameraSender {
     bitrate: u32,
     allowed_bps: Arc<AtomicU32>,
     keyframe: Arc<AtomicBool>,
-    encode_ms: Arc<Gauge>,
+    /// From taking the picture to having it encoded.
+    source_ms: Arc<Gauge>,
+    /// The camera does not say when it took the picture, so `source_ms` is only the encoding.
+    source_partial: Arc<AtomicBool>,
     mutes: Arc<Mutes>,
     /// Picture sent while the camera is off.
     black: Vec<u8>,
 }
 
 impl CameraSender {
-    fn on_frame(&mut self, nv12: &[u8], width: u32, height: u32) {
+    fn on_frame(&mut self, nv12: &[u8], width: u32, height: u32, age_ms: Option<f32>) {
         if (width, height) != self.size {
             if let Err(e) = self.resize(width, height) {
                 debug!("video encoder for {width}x{height}: {e:#}");
@@ -192,7 +196,9 @@ impl CameraSender {
             }
             Err(e) => debug!("video encode error: {e}"),
         }
-        self.encode_ms.record(started.elapsed().as_secs_f32() * 1000.0);
+        self.source_partial.store(age_ms.is_none(), Ordering::Relaxed);
+        self.source_ms
+            .record(age_ms.unwrap_or(0.0) + started.elapsed().as_secs_f32() * 1000.0);
     }
 
     /// The camera gives another size than planned (it cannot film 1080p, or another camera was chosen): start an

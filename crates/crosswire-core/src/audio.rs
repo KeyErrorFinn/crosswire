@@ -924,9 +924,9 @@ fn render_loop(
         render
             .write_to_device(&bytes, None)
             .map_err(|e| anyhow!("write: {e}"))?;
-        if let Ok(queued) = client.get_current_padding() {
-            latency.record(queued as f32 * 1000.0 / SAMPLE_RATE as f32 + stream_ms);
-        }
+        // What this block waits for is what was queued ahead of it. Its own length is no delay: its first sample plays at
+        // once, and the length is already in the capture time, which counts from a packet's first sample.
+        latency.record(queued as f32 * 1000.0 / SAMPLE_RATE as f32 + stream_ms);
         Ok(())
     };
 

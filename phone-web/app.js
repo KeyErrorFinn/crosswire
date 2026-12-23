@@ -10,6 +10,7 @@
 //   setStreaming(bool)       start/stop the foreground service that keeps capture alive with the screen off
 //   setMicState(has, muted)  for the notification's Mute button and the Quick Settings tile
 //   deviceName()             friendly name of the phone
+//   cameraRates()            the [lowest, highest] frame rates each camera can be held to, as JSON by facing mode
 // The app calls window.onNativeAction("mute" | "stop") for the notification and tile buttons.
 
 'use strict';
@@ -191,9 +192,33 @@ function describe(intents) {
 
 let session = null; // { ctl, pc, tracks, statsTimer, stopped }
 
+const VIDEO_FPS = 30; // what is sent
+
+/**
+ * The frame rate to ask the camera for. In dim light a camera takes longer pictures, and so fewer: down to the lowest
+ * rate of the range it is held to. The browser engine picks that range from the rate asked for, and at 30 it prefers
+ * one that goes far down (10 to 30, say), which makes the picture stutter and late. If asking for 60 gets a range that
+ * stays higher, ask for 60; still only 30 are sent.
+ */
+function cameraRate(facing) {
+  try {
+    const ranges = JSON.parse(android.cameraRates())[facing];
+    const lowest = (rate) => engineRange(ranges, rate)[0];
+    if (lowest(60) >= 24 && lowest(60) > lowest(30)) return 60;
+  } catch { /* a browser, or an older app around this page */ }
+  return VIDEO_FPS;
+}
+
+/** The range Chromium's camera code picks (getClosestFramerateRange in its VideoCapture.java, same numbers). */
+function engineRange(ranges, rate) {
+  const cost = (v, limit, low, high) => (v < limit ? v * low : limit * low + (v - limit) * high);
+  const total = ([min, max]) => cost(min, 8, 1, 4) + cost(Math.abs(rate - max), 5, 1, 3);
+  return ranges.reduce((best, r) => (total(r) < total(best) ? r : best));
+}
+
 function videoConstraints(facing) {
   const hd = prefs.quality === '1080';
-  return { facingMode: facing, width: { ideal: hd ? 1920 : 1280 }, height: { ideal: hd ? 1080 : 720 }, frameRate: { ideal: 30 } };
+  return { facingMode: facing, width: { ideal: hd ? 1920 : 1280 }, height: { ideal: hd ? 1080 : 720 }, frameRate: { ideal: cameraRate(facing) } };
 }
 
 async function captureFor(active) {
@@ -310,6 +335,7 @@ async function startSession(hosts, port, code) {
           const p = t.sender.getParameters();
           p.encodings = p.encodings?.length ? p.encodings : [{}];
           p.encodings[0].maxBitrate = videoRate().max;
+          p.encodings[0].maxFramerate = VIDEO_FPS;
           p.degradationPreference = 'maintain-framerate';
           await t.sender.setParameters(p);
         } catch { /* optional tuning */ }
@@ -385,6 +411,7 @@ function watch(s) {
         if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.nominated) rtt = r.currentRoundTripTime ?? rtt;
       });
       reportDelay(s, rep);
+      watchLight(s, rep);
       const now = performance.now();
       const dt = (now - last.t) / 1000;
       const kbps = (a, b) => Math.max(0, Math.round(((a - b) * 8) / dt / 1000));
@@ -396,6 +423,19 @@ function watch(s) {
     } catch { /* connection going away */ }
   }, 1000);
   return done;
+}
+
+/** Say so, once, when the camera itself is slow for a while: that is dim light, and only the person can change it. */
+function watchLight(s, rep) {
+  if (!android?.cameraRates || s.toldDark || !s.tracks.video?.enabled) return;
+  let fps = null;
+  rep.forEach((r) => { if (r.type === 'media-source' && r.kind === 'video') fps = r.framesPerSecond ?? fps; });
+  s.slowFor = fps && fps < 20 ? (s.slowFor || 0) + 1 : 0;
+  if (s.slowFor < 8) return;
+  s.toldDark = true;
+  const light = $('torchBtn').hidden ? 'More light' : 'More light (or the Light button)';
+  log(`It is dark here, so the camera only takes ${Math.round(fps)} pictures a second. ${light} makes it smoother.`);
+  toast(`It is dark here, so the camera slows down. ${light} makes it smoother.`);
 }
 
 /** Tell the PC how long the phone's own part takes, for its delay readout (only PCs that know the message). */

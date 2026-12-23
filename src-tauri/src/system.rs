@@ -9,7 +9,7 @@ use crosswire_core::firewall::{self, FirewallStatus};
 use crosswire_core::net::{self, NetCheck};
 use crosswire_core::service::{self, ServiceConfig, ServiceStatus, ServiceStream};
 use crosswire_core::wire::{Role, StreamKind};
-use crosswire_core::{cable, session};
+use crosswire_core::{cable, release, session};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::sessions::{device_id, sound_bitrate, StreamArg};
@@ -85,6 +85,18 @@ pub fn device_name() -> String {
 #[tauri::command]
 pub fn virtual_machine() -> Option<String> {
     crosswire_core::system::virtual_machine()
+}
+
+/// The newest release on GitHub: the app's only call to the internet (at start-up unless switched off, or on request).
+#[tauri::command]
+pub async fn newest_release() -> Result<release::Newest, String> {
+    blocking(release::check).await
+}
+
+/// Open the newest release's page in the browser.
+#[tauri::command]
+pub async fn open_release_page() -> Result<(), String> {
+    blocking(release::open_page).await
 }
 
 /// Start browsing for devices on the LAN (idempotent).

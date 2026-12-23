@@ -16,7 +16,7 @@ your real headset and webcam. Hear a second PC through the headphones you alread
 wireless webcam and microphone.
 
 Crosswire is a free, open-source Windows app with an Android companion. It links your machines directly over your own
-network: no account, no cloud server, and nothing goes through the internet.
+network: no account, no cloud server, and none of your sound or picture goes through the internet.
 
 <p align="center">
   <a href="assets/screenshots/pc-live.png"><img src="assets/screenshots/pc-live.png" width="860" alt="A running session in a VM: its sound going out, the borrowed microphone and webcam coming in, with level meters, bit rates and the delay of each"></a>
@@ -147,6 +147,8 @@ Send / Receive switch shows its direction: an orange arrow going out for Send, a
 - **Ready before anyone signs in.** Settings, Start-up, "Wait before anyone signs in" runs Crosswire as a small Windows
   service that waits for a PC with the streams and PIN set at that moment, so a PC that has just started can be used
   straight away. It pauses while the Crosswire window is open.
+- **Tells you about new versions.** When Crosswire starts it looks on GitHub for a newer release and, if there is one,
+  shows a notice that opens its page. Settings > Updates has the switch and a "Check now" button.
 - **Update from the other PC.** When the paired PC has a newer Crosswire, an "Update" note offers to fetch its installer
   over the session; it is checked against its SHA-256 and runs only when you press Install.
 - **A suggestion in a VM.** In a VM (Hyper-V, VMware, VirtualBox, Parallels, Xen, QEMU/KVM or a cloud VM) or a Citrix
@@ -245,7 +247,7 @@ Installers are published under [Releases](https://github.com/KeyErrorFinn/crossw
 permission once. It installs the app with a Start-menu shortcut and an uninstaller, registers the virtual camera, and adds
 a Windows Firewall rule for the app that allows the local subnet only, on any network profile (Hyper-V's Default Switch
 counts as Public). The uninstaller removes all of it. Installing over an earlier version, or over "Multi-PC Streamer" or
-"Patchbay", updates it in place and keeps your settings. The installer is unsigned, so Windows SmartScreen may ask you to
+"Patchbay", updates it in place, without uninstalling first, and keeps your settings. The installer is unsigned, so Windows SmartScreen may ask you to
 confirm: choose **More info**, then **Run anyway**.
 
 **Android:** download `Crosswire-Phone_<version>.apk`, allow your browser or file manager to install apps from this
@@ -293,7 +295,8 @@ app inside the VM first, otherwise the copy can't overwrite the running exe.
 ## Safety and privacy
 
 - **Local only.** There is no server, account, relay, STUN or TURN. Sessions use host candidates on the local network
-  only. No telemetry, analytics or update ping; the app makes no call to the internet.
+  only. No telemetry or analytics. The only call to the internet is the update check at start: it asks GitHub for the
+  newest version number, sends nothing about you or your PC, and can be turned off in Settings.
 - **Nothing before pairing.** PC to PC: a symmetric SPAKE2 exchange keyed by the PIN, then every control message is
   protected with ChaCha20-Poly1305; the WebRTC offer and answer travel inside it, so the DTLS fingerprints are
   authenticated by the PIN. Five wrong PINs lock the listener out. Phone: every message on the pairing WebSocket carries

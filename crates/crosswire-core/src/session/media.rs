@@ -102,6 +102,7 @@ impl StreamSetup<'_> {
             playout: Arc::new(Mutex::new(Playout::new(self.cfg.playout))),
             source_ms: Arc::new(Gauge::default()),
             fixed_ms: 0.0,
+            source_partial: Arc::new(AtomicBool::new(false)),
             output_ms: Arc::new(Gauge::default()),
             encoder: None,
         }

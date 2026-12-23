@@ -51,7 +51,8 @@ pub fn run_installer(path: &Path, dir: &Path) -> Result<()> {
     }
     let result = Launch {
         file: path,
-        args: "",
+        // The person already pressed Install: only a progress bar, keep what is there, open Crosswire again after.
+        args: "/P /UPDATE /R",
         folder: dir,
         as_admin: false,
         show_window: true,

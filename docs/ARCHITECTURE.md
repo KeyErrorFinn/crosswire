@@ -62,9 +62,9 @@ sends and the other plays. Either side can start the connection.
    Devices sit in a shared slot (`device.rs`) that the capture, render and camera threads watch, so a stream can move
    to another device without reconnecting.
 6. **Delay readout.** Each side measures its own part of every stream and the two exchange them about once a second
-   in a `latency` message over the control channel: the sender its capture age (from WASAPI's QPC timestamps) plus the
-   encoder's look-ahead or the video encode time, the player its buffer and its output device (queued frames plus the
-   stream latency Windows reports). The network part is half the ICE round trip. A peer only gets `latency` messages
+   in a `latency` message over the control channel: the sender its capture age (from WASAPI's QPC timestamps, or the time
+   the camera's driver stamps on a picture) plus the encoder's look-ahead or the video encode time, the player its buffer
+   and its output device (what is queued ahead of a new block plus the stream latency Windows reports). The network part is half the ICE round trip. A peer only gets `latency` messages
    if its `hello` lists the `latency` feature, so older Crosswire versions (which would end a session on an unknown
    message) never see one; their part is then missing and the readout is marked as partial. The phone page only sends
    them: the age of its camera frames plus the encoding time, and for the microphone a lower limit (`at_least`).
@@ -145,7 +145,7 @@ The PC interface talks to Rust through these only:
   `start_discovery`, `set_muted`, `set_device`, `set_volume`, `set_latency_mode`, `set_mic_processing`,
   `start_mic_test` / `stop_mic_test`, `grow_window`, `set_mini`, `show_main`, `cable_setup_available` / `install_cable` (VB-CABLE),
   `set_lip_sync`, `test_sound`, `request_update` / `run_update`, `network_check`, `peer_mac` / `wake_pc`, `mic_users`,
-  `set_tray_menu`, `service_status` / `set_service`, `set_follow`, `add_connection` / `stop_connection`,
+  `newest_release` / `open_release_page`, `set_tray_menu`, `service_status` / `set_service`, `set_follow`, `add_connection` / `stop_connection`,
   `pick_window` / `forget_window`, `follow_state`, plus the window, tray, firewall and start-up ones listed at the
   top of `ui/app.js`;
 - events `session-event` and `discovery-event` (payload shapes in `crates/crosswire-core/src/session/events.rs` and
@@ -157,6 +157,14 @@ minimised or hidden (or always, if chosen). It has no state of its own: the main
 sends back `mini-action` (mute, stop, dismiss); its position is kept in `mini-window.json` in the app's config folder.
 
 Because of that, `ui/` can be restyled freely without touching the core.
+
+## New versions
+
+`release.rs` asks GitHub's public API for the newest release, through WinHTTP: at start-up unless Settings > Updates turns
+it off, and on "Check now". The page then shows a notice whose button opens the release page in the browser; nothing is
+downloaded. `src-tauri/installer-update.nsh` makes the installer update in place: when an older version is installed it
+asks once, replaces the files behind a progress bar without uninstalling, and opens Crosswire again. An installer that
+came from the other PC is started with the same two modes (`/P /UPDATE /R`).
 
 ## The background service
 

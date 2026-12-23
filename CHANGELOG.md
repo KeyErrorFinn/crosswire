@@ -6,6 +6,18 @@ that changes what people see.
 
 ## Unreleased
 
+## 0.6.4 - 2026-12-23
+
+- **Crosswire tells you about new versions.** At start it looks on GitHub for a newer release and shows a notice that
+  opens its page. Settings > Updates turns this off or checks right away.
+- **Updating is one step.** The installer no longer offers to uninstall the old version first: it asks once, replaces the
+  files, keeps your settings and opens Crosswire again.
+- **Phone: a steadier picture in dim light,** on phones whose camera allows it. A camera slows down when it is dark;
+  Crosswire now asks for a mode that stays at 24 pictures a second or more. Where that is not possible, the phone says
+  that it needs more light.
+- **Fixed: the delay shown for sound was 10 ms too high,** and the one for a webcam left out the time the camera itself
+  takes. A "+" shows when a camera does not report that.
+
 ## 0.6.3 - 2026-12-23
 
 - **Phone, fixed: stutter and a broken picture on Wi-Fi.** Lost pieces of the picture were never sent again, so each one

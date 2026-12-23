@@ -11,6 +11,9 @@
 ; Windows' own tools are started by their full path. This installer runs as administrator, usually from the Downloads
 ; folder, and a bare "netsh" would also be looked for there.
 
+; Updating without uninstalling first.
+!include "${__FILEDIR__}\installer-update.nsh"
+
 !define VCAM_CLSID "{5B7C2E6A-3F1D-4C8B-9A52-6D0E1F4B7A31}"
 ; Names that live in machine-wide namespaces carry the owner's name, so another program that is also called
 ; "Crosswire" cannot clash with them (or have its firewall rule deleted by "delete rule name=...").
@@ -145,6 +148,8 @@
 
   nsExec::Exec '"$SYSDIR\net.exe" start FrameServer'
   Pop $1
+
+  !insertmacro ReopenAfterUpdate
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL

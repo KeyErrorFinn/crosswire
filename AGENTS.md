@@ -8,8 +8,9 @@ the form an agent needs and links to them for detail.
 
 From [docs/RULES.md](docs/RULES.md):
 
-- **Local and private.** No cloud, account, relay, STUN/TURN, telemetry or update ping. Nothing is accepted from a peer
-  before pairing (PIN or phone code). No personal details (user names in paths, computer names, real IP addresses,
+- **Local and private.** No cloud, account, relay, STUN/TURN, or telemetry. The one call to the internet is
+  the PC app's update check (`release.rs`): no identifier, no download, and one switch turns it off. Nothing is accepted
+  from a peer before pairing (PIN or phone code). No personal details (user names in paths, computer names, real IP addresses,
   pairing codes, e-mail addresses, camera pictures) in committed files; tests and screenshots use invented ones
   (`STUDIO-PC`, `192.168.0.10`, `ABCDEFGHIJKLMNOP`).
 - **No secrets in the repository.** Signing keys and passwords come from GitHub secrets and the environment. Never
@@ -42,6 +43,7 @@ crates/crosswire-core/    All logic (no UI)
   src/discovery.rs        mDNS (_crosswire._tcp)
   src/session/            Orchestration: listen, connect, pairing, media, control, stats (module table in mod.rs)
   src/vcam.rs, firewall.rs  Virtual camera registration/feed, Windows Firewall rule helper
+  src/release.rs          The update check: asks GitHub for the newest version number
   src/service.rs, elevate.rs  Background service; starting programs as administrator, by full path only
   examples/cli.rs         Headless client used by tests and VMs
   tests/e2e.rs            End-to-end session tests with synthetic tones

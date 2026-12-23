@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -32,6 +34,7 @@ import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -222,6 +225,32 @@ class MainActivity : Activity() {
     inner class Bridge {
         @JavascriptInterface
         fun deviceName(): String = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
+
+        /**
+         * The frame rate ranges of the first front and back camera, e.g. `{"user":[[15,30],[30,30]],"environment":...}`.
+         * The page picks its frame rate with them (`cameraRate` in app.js). Reading them does not open the camera.
+         */
+        @JavascriptInterface
+        fun cameraRates(): String {
+            val out = JSONObject()
+            runCatching {
+                val cameras = getSystemService(CameraManager::class.java)
+                for (id in cameras.cameraIdList) {
+                    val c = cameras.getCameraCharacteristics(id)
+                    val facing = when (c.get(CameraCharacteristics.LENS_FACING)) {
+                        CameraCharacteristics.LENS_FACING_FRONT -> "user"
+                        CameraCharacteristics.LENS_FACING_BACK -> "environment"
+                        else -> continue
+                    }
+                    if (out.has(facing)) continue
+                    val ranges = c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) ?: continue
+                    // Some old phones count in thousandths.
+                    val unit = if (ranges.any { it.upper > 1000 }) 1000 else 1
+                    out.put(facing, JSONArray(ranges.map { JSONArray(listOf(it.lower / unit, it.upper / unit)) }))
+                }
+            }
+            return out.toString()
+        }
 
         @JavascriptInterface
         fun setStreaming(on: Boolean) {

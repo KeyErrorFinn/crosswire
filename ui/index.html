@@ -71,6 +71,13 @@
       <button class="btn small" id="fixFirewallBtn">Fix now</button>
     </div>
 
+    <div class="banner news" id="releaseBanner" hidden>
+      <svg class="i"><use href="#i-refresh"/></svg>
+      <div><strong id="releaseTitle"></strong> Run its installer and it updates this one; your settings are kept. The phone app is on the same page.</div>
+      <button class="btn small primary" id="releaseBtn">Get it</button>
+      <button class="icon-btn" id="releaseHideBtn" title="Hide until the next version" aria-label="Hide until the next version"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+
     <main class="layout" id="layout">
       <div class="scenes" id="scenes" role="group" aria-label="Presets">
         <button class="scene" data-scene="host">
@@ -345,6 +352,12 @@
       </section>
 
       <section class="set-group">
+        <h3>Updates</h3>
+        <label class="switch-row"><span><strong>Look for a new version at start</strong><small>Asks GitHub for the newest version number. Sends nothing about you or this PC.</small></span><input type="checkbox" class="switch" id="checkUpdates"></label>
+        <div class="check-row" id="releaseRow"><div><strong id="releaseState">Not checked yet</strong></div><button class="btn ghost small" id="releaseCheckBtn">Check now</button></div>
+      </section>
+
+      <section class="set-group">
         <h3>This PC</h3>
         <div class="check-row" id="vcamRow"><img class="check-art" src="art/obj-webcam.svg" alt=""><span class="check-dot"></span><div><strong>Virtual camera</strong><small id="vcamInfo">Checking...</small></div></div>
         <div class="check-row" id="cableRow"><img class="check-art" src="art/obj-mic.svg" alt=""><span class="check-dot"></span><div><strong>Virtual microphone <span class="nowrap">(VB-CABLE)</span></strong><small id="cableInfo">Checking...</small></div><button class="btn ghost small" id="cableFixBtn" data-install-cable hidden>Install</button></div>
@@ -354,7 +367,7 @@
       <section class="set-group about">
         <h3>About</h3>
         <div class="about-head"><img class="logo" src="art/logo.webp" alt=""><div><strong>Crosswire</strong><span id="version"></span></div></div>
-        <p>Sends sound, microphone and webcam between PCs, VMs and an Android phone on the same network. Nothing goes through the internet.</p>
+        <p>Sends sound, microphone and webcam between PCs, VMs and an Android phone on the same network. None of it goes through the internet.</p>
       </section>
     </div>
   </aside>
