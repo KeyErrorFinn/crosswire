@@ -1,7 +1,7 @@
 // Crosswire phone client. Runs inside the Android app's WebView (or any modern browser on a secure origin).
 //
 // It speaks the same negotiation as the PCs (crates/crosswire-core/src/wire.rs, protocol 3) over an
-// authenticated WebSocket (crates/crosswire-core/src/phone.rs) and then lets the browser engine do the
+// encrypted WebSocket (crates/crosswire-core/src/phone.rs) and then lets the browser engine do the
 // media: getUserMedia -> RTCPeerConnection (Opus audio, H.264 video) straight to the PC.
 //
 // Optional native hooks (window.Android, provided by the Kotlin app):
@@ -56,11 +56,12 @@ function setState(text, cls = '', detail = '') {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Pairing code, MACs
+// Pairing code, encryption
 // ---------------------------------------------------------------------------------------------
 
 const normalizeCode = (c) => c.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 const enc = new TextEncoder();
+const dec = new TextDecoder();
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 async function hmacKey(code) {
@@ -73,20 +74,42 @@ function fromHex(s) {
   return out;
 }
 
-/** The authenticated control channel to the PC (mirror of WsChannel in phone.rs). */
+function joined(...parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
+
+/** Each direction has its own key, so the number of the message is unique under it. */
+function gcm(seq) {
+  const iv = new Uint8Array(12);
+  new DataView(iv.buffer).setBigUint64(4, BigInt(seq));
+  return { name: 'AES-GCM', iv };
+}
+
+/**
+ * The control channel to the PC (mirror of WsChannel in phone.rs, which explains it). Encrypted, unless the PC is too old
+ * to send a key with its challenge (up to 1.0.1): then the messages are only signed.
+ */
 class Control {
-  constructor(ws, key) {
+  constructor(ws, code, macKey) {
     this.ws = ws;
-    this.key = key;
+    this.code = code;
+    this.key = macKey;
+    this.keys = null; // { mine, toPc, fromPc } when encrypted
     this.nonce = null;
     this.sendSeq = 0;
     this.recvSeq = 0;
     this.queue = [];
     this.waiter = null;
     this.closed = false;
-    ws.onmessage = (ev) => this.onFrame(ev.data);
-    ws.onclose = () => this.onClose();
-    ws.onerror = () => this.onClose();
+    ws.binaryType = 'arraybuffer';
+    // One at a time: reading a message is asynchronous, and the next one needs the number after it.
+    let reading = Promise.resolve();
+    ws.onmessage = (ev) => { reading = reading.then(() => this.onFrame(ev.data)); };
+    // After what came before it: the PC says why it turns the phone away, then hangs up.
+    ws.onclose = ws.onerror = () => { reading = reading.then(() => this.onClose()); };
   }
 
   onClose() {
@@ -94,15 +117,37 @@ class Control {
     if (this.waiter) { const w = this.waiter; this.waiter = null; w.reject(new Error('connection closed')); }
   }
 
-  async onFrame(text) {
+  get encrypted() { return this.keys !== null; }
+
+  /** Both sides' keys for this connection give a shared secret; that and the pairing code give the keys to encrypt with. */
+  async startEncryption(pcKey) {
+    const curve = { name: 'ECDH', namedCurve: 'P-256' };
+    const own = await crypto.subtle.generateKey(curve, false, ['deriveBits']);
+    const mine = new Uint8Array(await crypto.subtle.exportKey('raw', own.publicKey));
+    const peer = await crypto.subtle.importKey('raw', pcKey, curve, false, []);
+    const secret = await crypto.subtle.deriveBits({ name: 'ECDH', public: peer }, own.privateKey, 256);
+    const info = joined(enc.encode(`crosswire phone 1|${this.nonce}|`), pcKey, mine);
+    const bits = await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode(this.code), info },
+      await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits']), 512);
+    const key = (from, use) => crypto.subtle.importKey('raw', bits.slice(from, from + 32), 'AES-GCM', false, [use]);
+    this.keys = { mine, toPc: await key(0, 'encrypt'), fromPc: await key(32, 'decrypt') };
+  }
+
+  async onFrame(data) {
     let item;
     try {
-      const v = JSON.parse(text);
       if (this.nonce === null) {
+        const v = JSON.parse(data);
         if (typeof v.challenge !== 'string') throw new Error('no challenge');
         this.nonce = v.challenge;
+        if (v.key !== undefined) await this.startEncryption(Uint8Array.from(atob(v.key), (c) => c.charCodeAt(0)));
         item = { challenge: true };
+      } else if (this.encrypted) {
+        const plain = await crypto.subtle.decrypt(gcm(this.recvSeq), this.keys.fromPc, data);
+        this.recvSeq++;
+        item = { msg: JSON.parse(dec.decode(plain)) };
       } else {
+        const v = JSON.parse(data);
         const ok = await crypto.subtle.verify('HMAC', this.key, fromHex(v.mac),
           enc.encode(`c|${this.nonce}|${this.recvSeq}|${v.m}`));
         if (!ok) throw new Error('bad MAC');
@@ -131,10 +176,16 @@ class Control {
     return item.msg;
   }
 
-  // Messages go out one at a time, in the order of their sequence numbers (signing is asynchronous).
+  // Messages go out one at a time, in the order of their sequence numbers (encrypting is asynchronous).
   send(msg) {
     const run = async () => {
       const m = JSON.stringify(msg);
+      if (this.encrypted) {
+        const sealed = new Uint8Array(await crypto.subtle.encrypt(gcm(this.sendSeq), this.keys.toPc, enc.encode(m)));
+        // The PC needs this side's key to read the first message.
+        this.ws.send(this.sendSeq++ === 0 ? joined(this.keys.mine, sealed) : sealed);
+        return;
+      }
       const mac = await crypto.subtle.sign('HMAC', this.key, enc.encode(`p|${this.nonce}|${this.sendSeq}|${m}`));
       this.sendSeq++;
       this.ws.send(JSON.stringify({ m, mac: hex(mac) }));
@@ -156,7 +207,7 @@ async function openControl(host, port, code, timeoutMs = 8000) {
     ws.onopen = () => { clearTimeout(t); resolve(); };
     ws.onerror = ws.onclose = () => { clearTimeout(t); reject(unreachable); };
   });
-  const ctl = new Control(ws, key); // takes over the handlers; the challenge arrives as the first frame
+  const ctl = new Control(ws, code, key); // takes over the handlers; the challenge arrives as the first frame
   const first = await ctl.next(8000);
   if (!first.challenge) throw new Error('The PC did not answer like Crosswire.');
   return ctl;
@@ -370,7 +421,7 @@ async function startSession(hosts, port, code) {
   setState('Connecting...', '', `${hosts[0]}:${port}`);
   const ctl = await openControlAny(hosts, port, code);
   const name = (android && android.deviceName && android.deviceName()) || 'Android phone';
-  await ctl.send({ type: 'hello', version: PROTOCOL_VERSION, name, streams: local, features: ['bitrate'] });
+  await ctl.send({ type: 'hello', version: PROTOCOL_VERSION, name, streams: local, features: ['bitrate', 'encrypted'] });
 
   let reply;
   try {
@@ -608,7 +659,9 @@ function showLive(s) {
   $('camBtn').hidden = $('flipBtn').hidden = !video;
   $('soundBtn').hidden = !has('system_audio', 'play');
   // Document camera: a still photo for the PC's clipboard (PCs that understand it say so in their hello).
-  $('photoBtn').hidden = !video || !s.features.includes('photo');
+  const photos = video && s.features.includes('photo');
+  $('photoBtn').hidden = !photos || !s.ctl.encrypted;
+  if (photos && !s.ctl.encrypted) log('Photo is off, because the Crosswire on the PC is too old to encrypt it. Update it to send photos.');
   android?.setMicState?.(!!s.tracks.audio, false);
   setCtl('micBtn', false, 'mic', 'mic-off', 'Mute', 'Unmute');
   setCtl('camBtn', false, 'video', 'video-off', 'Camera', 'Camera off');

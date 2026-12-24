@@ -73,6 +73,10 @@ try {
   await sleep(8000);
   out.phoneStats = await evalJS("[...document.querySelectorAll('#stats div')].map(d => d.textContent).join(' ; ')");
   out.phoneLog = await evalJS("[...document.querySelectorAll('#log div')].map(d => d.textContent).join(' || ')");
+  out.encrypted = await evalJS('session.ctl.encrypted');
+  await evalJS("document.getElementById('photoBtn').click()");
+  await sleep(3000);
+  out.photo = (cliOut.match(/PHOTO: \d+ bytes/) || ['none arrived'])[0];
   out.service = sh('shell', 'dumpsys', 'activity', 'services', PKG).split('\n').filter((l) => /isForeground|foregroundServiceType|ServiceRecord/.test(l)).slice(0, 4).join(' / ');
   out.liveHeldSideways = await hold('9.81:0:0');
   fs.writeFileSync(path.join(outDir, 'sideways.png'), execFileSync(adb, ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 26 }));

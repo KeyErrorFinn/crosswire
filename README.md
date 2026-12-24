@@ -312,9 +312,9 @@ app inside the VM first, otherwise the copy can't overwrite the running exe.
   newest version number, sends nothing about you or your PC, and can be turned off in Settings.
 - **Nothing before pairing.** PC to PC: a symmetric SPAKE2 exchange keyed by the PIN, then every control message is
   protected with ChaCha20-Poly1305; the WebRTC offer and answer travel inside it, so the DTLS fingerprints are
-  authenticated by the PIN. Five wrong PINs lock the listener out. Phone: every message on the pairing WebSocket carries
-  an HMAC-SHA256 over direction, nonce, sequence number and body, keyed with the random 80-bit pairing code from the QR
-  code, which also covers the DTLS fingerprints. Media is DTLS-SRTP.
+  authenticated by the PIN. Five wrong PINs lock the listener out. Phone: every message, photos and the DTLS
+  fingerprints included, is encrypted with AES-256-GCM. The keys come from a key exchange (P-256) made for each
+  connection and the random 80-bit pairing code from the QR code. Media is DTLS-SRTP.
 - **A narrow firewall rule.** The installer's rule is for this program only, from the local subnet only. A second rule
   answers pings from the local subnet, for the other PC's network check.
 - **Updates only from a paired PC, only when asked.** The installer comes over the encrypted session, is checked against
@@ -326,7 +326,8 @@ app inside the VM first, otherwise the copy can't overwrite the running exe.
 - **No private data in the repository.** Signing keys live outside it; builds are made by CI with source paths remapped,
   so the installer carries no path from the build machine; `scripts/check-rules.py` checks every change.
 
-Report a security problem privately: see [SECURITY.md](SECURITY.md).
+The [privacy policy](https://kef-crosswire.com/privacy.html) says what each app uses, stores and sends. Report a security
+problem privately: see [SECURITY.md](SECURITY.md).
 
 ## Names that carry the author's name
 

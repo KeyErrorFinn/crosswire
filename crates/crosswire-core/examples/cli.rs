@@ -158,6 +158,7 @@ async fn main() -> anyhow::Result<()> {
                     "[{:?} {:?}] level {:>4.0}%  {:>6.1} kbps  pkts {}  lost {}  buffer {:>5.1} ms  under/over {}/{}  whole delay {:.0} ms",
                     s.kind, s.role, s.level * 100.0, s.kbps, s.packets, s.lost, s.buffer_ms, s.underruns, s.overruns, s.delay_ms.unwrap_or(0.0)),
                 Some(SessionEvent::Preview { .. }) => {}
+                Some(SessionEvent::Photo { jpeg }) => println!("PHOTO: {} bytes", jpeg.len()),
                 Some(SessionEvent::PhoneListening { port, code, addrs, url, .. }) => {
                     println!("Waiting for the phone on port {port}, addresses {addrs:?}
     CODE: {code}

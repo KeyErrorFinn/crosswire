@@ -33,7 +33,7 @@ pub(super) struct Control {
     /// Our installer, for a peer that asks for it.
     update_file: Option<PathBuf>,
     update: IncomingUpdate,
-    /// Only phones send photos; from a PC they are ignored.
+    /// Only phones send photos, and only encrypted; others are ignored.
     photo: Option<IncomingPhoto>,
     peer_has_test_sound: bool,
     peer_has_update: bool,
@@ -65,7 +65,7 @@ impl Control {
         events: Events,
     ) -> Self {
         Self {
-            photo: matches!(ctrl, Ctrl::Ws(_)).then(IncomingPhoto::default),
+            photo: (matches!(ctrl, Ctrl::Ws(_)) && ctrl.is_encrypted()).then(IncomingPhoto::default),
             ctrl,
             events,
             stop: switches.stop,

@@ -6,8 +6,16 @@ that changes what people see.
 
 ## Unreleased
 
+## 1.0.2 - 2026-12-24
+
+- **Phone: photos are encrypted now,** and so are the messages that set up the connection. Until now, someone who could
+  read the traffic on your Wi-Fi could have seen those; sound and camera picture were always encrypted. **Photo needs the
+  new version on both the PC and the phone.** Everything else keeps working if you update only one of them.
 - **A website:** [kef-crosswire.com](https://kef-crosswire.com/). **Settings > About** has a button for it, and Windows links to
   it in its list of installed apps.
+- **A privacy policy:** [what both apps and the website do with your data](https://kef-crosswire.com/privacy.html). The phone
+  app links to it at the bottom of its first screen.
+- **Phone:** the part of Android that draws the app no longer sends Google diagnostic data about it.
 
 ## 1.0.1 - 2026-12-24
 

@@ -5,20 +5,36 @@
 //! over a WebSocket instead, and the same negotiation messages ([`Message`]) travel through it:
 //!
 //! 1. The PC shows a QR code holding its address and a random 80-bit *pairing code*.
-//! 2. The phone connects; the PC answers with a random challenge nonce.
-//! 3. Every further message, in both directions, is `{"m": "<json>", "mac": "<hex>"}` where `mac` is
-//!    HMAC-SHA256 over `direction | nonce | sequence number | json`, keyed with the pairing code.
+//! 2. The phone connects; the PC answers with `{"challenge": "<nonce>", "key": "<base64>"}`: a random nonce and the
+//!    public half of a P-256 key made for this connection.
+//! 3. The phone makes such a key too. Both work out the shared secret (ECDH) and from it, with the pairing code as the
+//!    salt, one AES-256-GCM key per direction ([`session_keys`]).
+//! 4. Every further message, in both directions, is one binary frame of encrypted JSON. Its nonce is the number of the
+//!    message, which both sides count. The phone's first frame starts with its public key (65 bytes).
 //!
-//! Only somebody holding the code can produce a valid message, nothing can be replayed or reordered,
-//! and the DTLS fingerprints inside the SDP offer/answer are covered by the MAC, so a bystander on the
-//! LAN can neither join nor splice themselves into the media path. The code is long enough that
-//! guessing it online (limited to a few tries) or from a recording of the traffic is hopeless.
+//! Only somebody holding the code can produce or read a message, nothing can be replayed or reordered, and the DTLS
+//! fingerprints inside the SDP offer/answer are protected with the rest, so a bystander on the LAN can neither join nor
+//! splice themselves into the media path. The code is long enough that guessing it online (limited to a few tries) or
+//! from a recording of the traffic is hopeless, and because of the keys made for each connection, a recording stays
+//! unreadable even for somebody who learns the code later.
+//!
+//! Phone apps up to 1.0.1 don't know `key`. They send text frames, `{"m": "<json>", "mac": "<hex>"}`, where `mac` is
+//! HMAC-SHA256 over `direction | nonce | sequence number | json`, keyed with the pairing code: nobody can change those,
+//! but they can be read. This PC still talks to them, but takes no photos that way. A phone app that can encrypt says so
+//! in its hello ([`FEATURE_ENCRYPTED`](crate::wire::FEATURE_ENCRYPTED)), so nobody can take `key` out of the greeting
+//! unnoticed to make it fall back to this.
 
 use std::net::IpAddr;
 
+use aes_gcm::aead::Aead;
+use aes_gcm::{Aes256Gcm, Nonce};
 use anyhow::{anyhow, bail, Context, Result};
+use base64::prelude::{Engine as _, BASE64_STANDARD};
 use futures_util::{SinkExt, StreamExt};
 use hmac::{Hmac, KeyInit, Mac};
+use p256::ecdh::{EphemeralSecret, SharedSecret};
+use p256::elliptic_curve::Generate;
+use p256::{PublicKey, Sec1Point};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -118,15 +134,83 @@ struct Envelope {
     mac: String,
 }
 
-/// Largest message a phone may send. A photo piece is 192 KB, a third more as base64, wrapped in JSON twice; the
+/// A P-256 public key as it travels: SEC1, uncompressed.
+const PUBLIC_KEY: usize = 65;
+
+fn public_bytes(secret: &EphemeralSecret) -> [u8; PUBLIC_KEY] {
+    let mut out = [0u8; PUBLIC_KEY];
+    out.copy_from_slice(Sec1Point::from(secret.public_key()).as_bytes());
+    out
+}
+
+/// The keys of one connection: phone to PC, then PC to phone. HKDF-SHA256 over the shared secret, salted with the
+/// pairing code and bound to everything both sides have seen of the greeting. `startEncryption` in phone-web/app.js does
+/// the same.
+fn session_keys(
+    shared: &SharedSecret,
+    code: &str,
+    nonce: &str,
+    pc_key: &[u8],
+    phone_key: &[u8],
+) -> (Aes256Gcm, Aes256Gcm) {
+    let info = [b"crosswire phone 1|", nonce.as_bytes(), b"|", pc_key, phone_key].concat();
+    let mut keys = [0u8; 64];
+    shared
+        .extract::<Sha256>(Some(code.as_bytes()))
+        .expand(&info, &mut keys)
+        .expect("HKDF gives up to 255 blocks");
+    let key = |bytes| Aes256Gcm::new_from_slice(bytes).expect("half of 64 bytes is a 256-bit key");
+    (key(&keys[..32]), key(&keys[32..]))
+}
+
+/// Each direction has its own key, so the number of the message is unique under it.
+fn gcm_nonce(seq: u64) -> [u8; 12] {
+    let mut n = [0u8; 12];
+    n[4..].copy_from_slice(&seq.to_be_bytes());
+    n
+}
+
+fn seal(key: &Aes256Gcm, seq: u64, plain: &[u8]) -> Result<Vec<u8>> {
+    key.encrypt(&Nonce::from(gcm_nonce(seq)), plain)
+        .map_err(|_| anyhow!("encrypt failed"))
+}
+
+fn open(key: &Aes256Gcm, seq: u64, sealed: &[u8]) -> std::result::Result<Vec<u8>, RecvError> {
+    key.decrypt(&Nonce::from(gcm_nonce(seq)), sealed)
+        .map_err(|_| RecvError::NotAuthentic)
+}
+
+/// How the messages of one connection are protected. The phone's first one decides.
+// One value exists per connection, so the size gap between the variants costs nothing worth a Box.
+#[allow(clippy::large_enum_variant)]
+enum Protection {
+    Undecided(EphemeralSecret),
+    /// A phone app up to 1.0.1: readable, but nobody can change it.
+    Signed,
+    Encrypted {
+        from_phone: Aes256Gcm,
+        to_phone: Aes256Gcm,
+    },
+}
+
+/// A message as a phone app up to 1.0.1 sends it.
+#[cfg(test)]
+pub(crate) fn signed_by_phone(code: &str, nonce: &str, seq: u64, msg: &Message) -> String {
+    let m = serde_json::to_string(msg).unwrap();
+    let mac = to_hex(&mac_of(code, "p", nonce, seq, &m).finalize().into_bytes());
+    serde_json::to_string(&Envelope { m, mac }).unwrap()
+}
+
+/// Largest message a phone may send. A photo piece is 192 KB, a third more as base64, wrapped in JSON; the
 /// library's own limit of 64 MB would let anyone on the network make this PC buffer that much before pairing.
 const MAX_MESSAGE: usize = 1024 * 1024;
 
-/// The control channel to a phone: authenticated JSON messages over a WebSocket.
+/// The control channel to a phone: encrypted JSON messages over a WebSocket.
 pub struct WsChannel {
     ws: WebSocketStream<TcpStream>,
     code: String,
     nonce: String,
+    protection: Protection,
     send_seq: u64,
     recv_seq: u64,
 }
@@ -143,28 +227,44 @@ impl WsChannel {
         let mut raw = [0u8; 16];
         rand::rng().fill(&mut raw);
         let nonce = to_hex(&raw);
-        ws.send(WsMessage::text(format!(r#"{{"challenge":"{nonce}"}}"#)))
+        let secret = EphemeralSecret::try_generate().map_err(|e| anyhow!("random numbers: {e}"))?;
+        let key = BASE64_STANDARD.encode(public_bytes(&secret));
+        ws.send(WsMessage::text(format!(r#"{{"challenge":"{nonce}","key":"{key}"}}"#)))
             .await
             .context("send challenge")?;
         Ok(Self {
             ws,
             code: code.to_string(),
             nonce,
+            protection: Protection::Undecided(secret),
             send_seq: 0,
             recv_seq: 0,
         })
     }
 
+    /// The phone encrypts what it sends, and gets everything encrypted. Known after its first message.
+    pub fn is_encrypted(&self) -> bool {
+        matches!(self.protection, Protection::Encrypted { .. })
+    }
+
     pub async fn send(&mut self, msg: &Message) -> Result<()> {
         let body = serde_json::to_string(msg)?;
-        let mac = to_hex(
-            &mac_of(&self.code, "c", &self.nonce, self.send_seq, &body)
-                .finalize()
-                .into_bytes(),
-        );
+        let frame = match &self.protection {
+            Protection::Encrypted { to_phone, .. } => {
+                WsMessage::binary(seal(to_phone, self.send_seq, body.as_bytes())?)
+            }
+            Protection::Signed => {
+                let mac = to_hex(
+                    &mac_of(&self.code, "c", &self.nonce, self.send_seq, &body)
+                        .finalize()
+                        .into_bytes(),
+                );
+                WsMessage::text(serde_json::to_string(&Envelope { m: body, mac })?)
+            }
+            Protection::Undecided(_) => bail!("the phone speaks first"),
+        };
         self.send_seq += 1;
-        let env = serde_json::to_string(&Envelope { m: body, mac })?;
-        self.ws.send(WsMessage::text(env)).await.context("websocket send")?;
+        self.ws.send(frame).await.context("websocket send")?;
         Ok(())
     }
 
@@ -175,20 +275,44 @@ impl WsChannel {
                 Some(Err(e)) => return Err(RecvError::Other(anyhow!("connection closed: {e}"))),
                 None => return Err(RecvError::Other(anyhow!("connection closed"))),
             };
-            let text = match frame {
-                WsMessage::Text(t) => t,
+            let body = match frame {
+                WsMessage::Text(t) => self.read_signed(t.as_str())?,
+                WsMessage::Binary(b) => self.read_encrypted(&b)?,
                 WsMessage::Close(_) => return Err(RecvError::Other(anyhow!("connection closed"))),
-                // Ping/pong are answered by the library; binary frames are not part of the protocol.
-                _ => continue,
+                _ => continue, // ping and pong are answered by the library
             };
-            let env: Envelope = serde_json::from_str(text.as_str()).map_err(|_| RecvError::NotAuthentic)?;
-            let mac = from_hex(&env.mac).ok_or(RecvError::NotAuthentic)?;
-            mac_of(&self.code, "p", &self.nonce, self.recv_seq, &env.m)
-                .verify_slice(&mac)
-                .map_err(|_| RecvError::NotAuthentic)?;
             self.recv_seq += 1;
-            return serde_json::from_str(&env.m).map_err(|e| RecvError::Other(anyhow!("bad message: {e}")));
+            return serde_json::from_slice(&body).map_err(|e| RecvError::Other(anyhow!("bad message: {e}")));
         }
+    }
+
+    fn read_signed(&mut self, text: &str) -> std::result::Result<Vec<u8>, RecvError> {
+        if self.is_encrypted() {
+            return Err(RecvError::NotAuthentic); // no way back to readable messages
+        }
+        let env: Envelope = serde_json::from_str(text).map_err(|_| RecvError::NotAuthentic)?;
+        let mac = from_hex(&env.mac).ok_or(RecvError::NotAuthentic)?;
+        mac_of(&self.code, "p", &self.nonce, self.recv_seq, &env.m)
+            .verify_slice(&mac)
+            .map_err(|_| RecvError::NotAuthentic)?;
+        self.protection = Protection::Signed;
+        Ok(env.m.into_bytes())
+    }
+
+    fn read_encrypted(&mut self, frame: &[u8]) -> std::result::Result<Vec<u8>, RecvError> {
+        let secret = match &self.protection {
+            Protection::Encrypted { from_phone, .. } => return open(from_phone, self.recv_seq, frame),
+            Protection::Signed => return Err(RecvError::NotAuthentic),
+            Protection::Undecided(secret) => secret,
+        };
+        let (phone_key, sealed) = frame.split_at_checked(PUBLIC_KEY).ok_or(RecvError::NotAuthentic)?;
+        // Refuses what is not a point on the curve.
+        let phone = PublicKey::from_sec1_bytes(phone_key).map_err(|_| RecvError::NotAuthentic)?;
+        let shared = secret.diffie_hellman(&phone);
+        let (from_phone, to_phone) = session_keys(&shared, &self.code, &self.nonce, &public_bytes(secret), phone_key);
+        let body = open(&from_phone, self.recv_seq, sealed)?;
+        self.protection = Protection::Encrypted { from_phone, to_phone };
+        Ok(body)
     }
 
     pub async fn shutdown(&mut self) {
@@ -305,6 +429,136 @@ mod tests {
         let _ = sender.await;
     }
 
+    const CODE: &str = "ABCDEFGHIJKLMNOP";
+
+    /// The phone's end of an encrypted connection (what phone-web/app.js does), up to the greeting.
+    struct Phone {
+        ws: WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>,
+        mine: [u8; PUBLIC_KEY],
+        to_pc: Aes256Gcm,
+        from_pc: Aes256Gcm,
+    }
+
+    impl Phone {
+        async fn dial(port: u16, code: &str) -> Phone {
+            let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/"))
+                .await
+                .unwrap();
+            let greeting = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            let v: serde_json::Value = serde_json::from_str(greeting.as_str()).unwrap();
+            let pc_key = BASE64_STANDARD.decode(v["key"].as_str().unwrap()).unwrap();
+            let secret = EphemeralSecret::try_generate().unwrap();
+            let mine = public_bytes(&secret);
+            let shared = secret.diffie_hellman(&PublicKey::from_sec1_bytes(&pc_key).unwrap());
+            let (to_pc, from_pc) = session_keys(&shared, code, v["challenge"].as_str().unwrap(), &pc_key, &mine);
+            Phone {
+                ws,
+                mine,
+                to_pc,
+                from_pc,
+            }
+        }
+
+        fn frame(&self, seq: u64, msg: &Message) -> Vec<u8> {
+            let sealed = seal(&self.to_pc, seq, &serde_json::to_vec(msg).unwrap()).unwrap();
+            if seq == 0 {
+                [&self.mine[..], &sealed].concat()
+            } else {
+                sealed
+            }
+        }
+
+        async fn say(&mut self, frame: Vec<u8>) {
+            self.ws.send(WsMessage::binary(frame)).await.unwrap();
+        }
+    }
+
+    /// A PC and a phone that dialled it, neither of which has said anything yet.
+    async fn greeted(phone_code: &str) -> (WsChannel, Phone) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accept = async {
+            WsChannel::accept(listener.accept().await.unwrap().0, CODE)
+                .await
+                .unwrap()
+        };
+        tokio::join!(accept, Phone::dial(port, phone_code))
+    }
+
+    #[tokio::test]
+    async fn encrypted_messages_go_both_ways() {
+        let (mut pc, mut phone) = greeted(CODE).await;
+        assert!(!pc.is_encrypted());
+        assert!(pc.send(&Message::Bye).await.is_err(), "the phone speaks first");
+        for seq in 0..3 {
+            phone.say(phone.frame(seq, &Message::TestSound)).await;
+            assert!(matches!(pc.recv().await, Ok(Message::TestSound)), "message {seq}");
+        }
+        assert!(pc.is_encrypted());
+        for seq in 0..3 {
+            pc.send(&Message::UpdateRequest).await.unwrap();
+            let WsMessage::Binary(sealed) = phone.ws.next().await.unwrap().unwrap() else {
+                panic!("readable")
+            };
+            let plain = open(&phone.from_pc, seq, &sealed).unwrap();
+            assert!(String::from_utf8(plain).unwrap().contains("update_request"));
+        }
+    }
+
+    #[tokio::test]
+    async fn encrypted_messages_need_the_code_and_their_place() {
+        async fn refused(mut pc: WsChannel) {
+            let got = pc.recv().await;
+            assert!(matches!(got, Err(RecvError::NotAuthentic)), "{got:?}");
+        }
+        // Another code.
+        let (pc, mut phone) = greeted("ZZZZZZZZZZZZZZZZ").await;
+        phone.say(phone.frame(0, &Message::Bye)).await;
+        refused(pc).await;
+        // One flipped bit; a key that is no point on the curve; nothing but a key; next to nothing.
+        for spoil in [
+            |f: &mut Vec<u8>| f[PUBLIC_KEY + 3] ^= 1,
+            |f: &mut Vec<u8>| f[1..PUBLIC_KEY].fill(7),
+            |f: &mut Vec<u8>| f.truncate(PUBLIC_KEY),
+            |f: &mut Vec<u8>| f.truncate(3),
+        ] {
+            let (pc, mut phone) = greeted(CODE).await;
+            let mut frame = phone.frame(0, &Message::Bye);
+            spoil(&mut frame);
+            phone.say(frame).await;
+            refused(pc).await;
+        }
+        // The same message again, and one that skips a number.
+        for next in [1, 3] {
+            let (mut pc, mut phone) = greeted(CODE).await;
+            phone.say(phone.frame(0, &Message::TestSound)).await;
+            assert!(pc.recv().await.is_ok());
+            let sent = phone.frame(1, &Message::TestSound);
+            phone.say(sent.clone()).await;
+            assert!(pc.recv().await.is_ok());
+            phone
+                .say(if next == 1 {
+                    sent
+                } else {
+                    phone.frame(next, &Message::TestSound)
+                })
+                .await;
+            refused(pc).await;
+        }
+    }
+
+    /// Once encrypted, always encrypted: a correctly signed readable message does not get through any more.
+    #[tokio::test]
+    async fn encryption_cannot_be_left() {
+        let (mut pc, mut phone) = greeted(CODE).await;
+        phone.say(phone.frame(0, &Message::TestSound)).await;
+        assert!(pc.recv().await.is_ok());
+        let signed = signed_by_phone(CODE, &pc.nonce, 1, &Message::Bye);
+        phone.ws.send(WsMessage::text(signed)).await.unwrap();
+        assert!(matches!(pc.recv().await, Err(RecvError::NotAuthentic)));
+    }
+
+    /// Phone apps up to 1.0.1.
     #[tokio::test]
     async fn authenticated_roundtrip_and_wrong_code() {
         use tokio::net::TcpListener;
@@ -321,9 +575,7 @@ mod tests {
             };
             let v: serde_json::Value = serde_json::from_str(t.as_str()).ok()?;
             let nonce = v["challenge"].as_str()?.to_string();
-            let body = serde_json::to_string(&Message::Bye).ok()?;
-            let mac = to_hex(&mac_of(code, "p", &nonce, 0, &body).finalize().into_bytes());
-            ws.send(WsMessage::text(serde_json::to_string(&Envelope { m: body, mac }).ok()?))
+            ws.send(WsMessage::text(signed_by_phone(code, &nonce, 0, &Message::Bye)))
                 .await
                 .ok()?;
             // Expect a reply from the PC (only sent for the right code in this test).

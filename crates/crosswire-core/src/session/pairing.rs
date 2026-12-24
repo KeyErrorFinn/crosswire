@@ -15,7 +15,7 @@ use crate::phone::{self, WsChannel};
 use crate::transport::RtcPeer;
 use crate::wire::{
     negotiate, our_features, version_newer, Message, RecvError, Role, SecureChannel, StreamIntent, StreamKind,
-    FEATURE_BITRATE, FEATURE_TEST_SOUND, FEATURE_UPDATE, PROTOCOL_VERSION,
+    FEATURE_BITRATE, FEATURE_ENCRYPTED, FEATURE_PHOTO, FEATURE_TEST_SOUND, FEATURE_UPDATE, PROTOCOL_VERSION,
 };
 
 use super::config::SessionConfig;
@@ -175,7 +175,7 @@ impl From<RecvError> for PairFailure {
     }
 }
 
-/// The control channel to the peer: encrypted TCP between PCs, authenticated WebSocket to a phone.
+/// The control channel to the peer: TCP between PCs, a WebSocket to a phone.
 // One value exists per session, so the size gap between the variants costs nothing worth a Box.
 #[allow(clippy::large_enum_variant)]
 pub(super) enum Ctrl {
@@ -200,6 +200,13 @@ impl Ctrl {
         match self {
             Ctrl::Tcp(c) => c.shutdown().await,
             Ctrl::Ws(c) => c.shutdown().await,
+        }
+    }
+    /// Nobody on the network can read the messages. Always so, except with a phone app up to 1.0.1.
+    pub(super) fn is_encrypted(&self) -> bool {
+        match self {
+            Ctrl::Tcp(_) => true,
+            Ctrl::Ws(c) => c.is_encrypted(),
         }
     }
 }
@@ -255,13 +262,15 @@ impl Paired {
     }
 }
 
-/// Our hello.
-fn our_hello(cfg: &SessionConfig, streams: Vec<StreamIntent>) -> Message {
+/// Our hello. `encrypted`: whether the channel is; photos are only taken through one that is.
+fn our_hello(cfg: &SessionConfig, streams: Vec<StreamIntent>, encrypted: bool) -> Message {
+    let mut features = our_features(cfg.update_file.as_ref().is_some_and(|f| f.is_file()));
+    features.retain(|f| encrypted || f != FEATURE_PHOTO);
     Message::Hello {
         version: PROTOCOL_VERSION,
         name: cfg.name.clone(),
         streams,
-        features: our_features(cfg.update_file.as_ref().is_some_and(|f| f.is_file())),
+        features,
         app_version: cfg.app_version.clone(),
         device_id: cfg.device_id.clone(),
     }
@@ -308,12 +317,18 @@ pub(super) async fn accept(
         let m = format!("protocol version {version} not supported (ours: {PROTOCOL_VERSION}); update both apps");
         return Err(refuse(&mut ctrl, m).await);
     }
+    if !ctrl.is_encrypted() && features.iter().any(|f| f == FEATURE_ENCRYPTED) {
+        // Our key did not reach the phone: somebody in between took it out, to read along.
+        let m = "The connection to the phone was tampered with. Use a network you trust.";
+        return Err(refuse(&mut ctrl, m.into()).await);
+    }
     let local = cfg.intents();
     let active = negotiate(&local, &peer_streams);
     if active.is_empty() {
         return Err(refuse(&mut ctrl, mismatch_message(&local, &peer_streams)).await);
     }
-    ctrl.send(&our_hello(cfg, local)).await?;
+    let reply = our_hello(cfg, local, ctrl.is_encrypted());
+    ctrl.send(&reply).await?;
 
     let Message::Offer { sdp, kinds } = ctrl.recv().await? else {
         return Err(PairFailure::Rejected("expected offer".into()));
@@ -376,7 +391,7 @@ pub(super) async fn dial(stream: TcpStream, pin: &str, cfg: &SessionConfig) -> R
     let mut channel = timeout(STEP, SecureChannel::establish(stream, pin, false))
         .await
         .map_err(|_| anyhow!("The other PC accepted the connection but did not answer like Crosswire"))??;
-    channel.send(&our_hello(cfg, local.clone())).await?;
+    channel.send(&our_hello(cfg, local.clone(), true)).await?;
     let (active, peer) = match timeout(STEP, channel.recv()).await {
         Ok(Ok(Message::Hello {
             version,
@@ -441,6 +456,7 @@ fn media_line(i: &StreamIntent) -> (MediaKind, Direction) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::config::StreamConfig;
     use super::*;
 
     #[test]
@@ -452,6 +468,58 @@ mod tests {
         let m = mismatch_message(&local, &local);
         assert!(m.contains("send system audio"), "{m}");
         assert!(m.contains("one side must send"), "{m}");
+    }
+
+    /// What this PC answers to a phone that sends readable messages: an old app, or a new one whose greeting lost the key.
+    async fn answer_to_signed_hello(features: Vec<String>) -> Message {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+        const CODE: &str = "ABCDEFGHIJKLMNOP";
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let pc = tokio::spawn(async move {
+            let (stream, remote) = listener.accept().await.unwrap();
+            let cfg = SessionConfig::new(vec![StreamConfig::new(StreamKind::Microphone, Role::Play)]);
+            let _ = accept(stream, remote.ip(), CODE, true, &cfg, &AttemptLimit::default()).await;
+        });
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{address}/"))
+            .await
+            .unwrap();
+        let greeting: serde_json::Value =
+            serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        let hello = Message::Hello {
+            version: PROTOCOL_VERSION,
+            name: "phone".into(),
+            streams: vec![StreamIntent {
+                kind: StreamKind::Microphone,
+                role: Role::Send,
+            }],
+            features,
+            app_version: None,
+            device_id: None,
+        };
+        let signed = phone::signed_by_phone(CODE, greeting["challenge"].as_str().unwrap(), 0, &hello);
+        ws.send(WsMessage::text(signed)).await.unwrap();
+        let answer: serde_json::Value =
+            serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        pc.abort();
+        serde_json::from_str(answer["m"].as_str().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_old_phone_app_gets_in_but_sends_no_photos() {
+        let Message::Hello { features, .. } = answer_to_signed_hello(vec![FEATURE_BITRATE.into()]).await else {
+            panic!("turned away")
+        };
+        assert!(features.iter().any(|f| f == FEATURE_BITRATE));
+        assert!(!features.iter().any(|f| f == FEATURE_PHOTO));
+    }
+
+    #[tokio::test]
+    async fn nobody_can_switch_the_encryption_off() {
+        let answer = answer_to_signed_hello(vec![FEATURE_ENCRYPTED.into()]).await;
+        assert!(matches!(answer, Message::Error { .. }), "{answer:?}");
     }
 
     #[test]

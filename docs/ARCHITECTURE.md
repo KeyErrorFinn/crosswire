@@ -39,8 +39,13 @@ sends and the other plays. Either side can start the connection.
    on. A PC that redials after a dropped connection gives up when its PIN is refused twice, so it does not use up
    those five.
 3. **Pairing (phone).** The PC shows a QR code with its address and a random 80-bit pairing code. The phone page opens a
-   WebSocket (port 47801), and every message carries an HMAC-SHA256 over direction, nonce, sequence number and JSON,
-   keyed with the pairing code. The same MAC covers the DTLS fingerprints.
+   WebSocket (port 47801). The PC greets it with a nonce and a P-256 key made for this connection; the phone makes one
+   too. Every further message, the DTLS fingerprints and photos included, is encrypted with AES-256-GCM, with keys from
+   HKDF-SHA256 over the ECDH secret and the pairing code. So reading along takes the code and being in the middle at that
+   moment; a recording is of no use later. (P-256 and AES-GCM because every WebView has them; the page has no
+   cryptography of its own.) A phone app or PC up to 1.0.1 only signs its messages (HMAC-SHA256 with the pairing code).
+   The two still connect, but Photo is off, and a phone app that can encrypt says so in its signed hello, so nobody can
+   make it fall back unnoticed. Details in `phone.rs`.
 4. **Media.** WebRTC through `str0m`, host candidates only (no STUN or TURN), one media section per stream, DTLS-SRTP.
    Audio is Opus in 10 ms frames: a 128 kb/s stereo "music" profile for system sound and a 64 kb/s voice profile for
    the microphone, both in Opus' low-delay mode (2.5 ms look-ahead). Video is H.264: on the PC the graphics card's Media Foundation encoder when there is one
@@ -94,7 +99,7 @@ sends and the other plays. Either side can start the connection.
      `installer\` for this.
    - `bitrate`: the PC tells a phone in `bitrate` messages how much video it may send (see "A phone's rate"). Both have to
      list it; otherwise the phone's browser decides by itself.
-   - `photo`: the phone sends a JPEG in `photo_chunk` messages (at most 48 MB); the app decodes it with WIC, puts it on
+   - `photo`: the phone sends a JPEG in `photo_chunk` messages (at most 48 MB, only over an encrypted channel); the app decodes it with WIC, puts it on
      the clipboard (`CF_DIB`) and saves it in Pictures\Crosswire without overwriting (`photo.rs`).
 9. **Lip sync.** With a received microphone and a received webcam, the stats task compares their end-to-end delays and
    holds the microphone's playout back when the webcam is more than 40 ms slower, by the part above that (in 10 ms

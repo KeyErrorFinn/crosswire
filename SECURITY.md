@@ -18,7 +18,7 @@ could do with it. You should hear back within a week.
 - Any way to join a session, hear or see a stream, or inject one, without the PIN or the phone pairing code, or
   to get around the lock-out after five wrong PINs.
 - A weakness in the PC pairing (SPAKE2 key exchange, ChaCha20-Poly1305 control channel, the DTLS fingerprint check) or
-  in the phone pairing (WebSocket messages authenticated with HMAC-SHA256 under the pairing code).
+  in the phone pairing (P-256 key exchange with the pairing code, AES-256-GCM messages over a WebSocket).
 - The app listening somewhere it shouldn't: beyond the local network, on a port that was not asked for, or after the
   person stopped the session.
 - A crafted network packet, mDNS record or phone message that crashes, hangs or runs code in the app.
@@ -34,7 +34,7 @@ could do with it. You should hear back within a week.
 - Someone who already has the PIN or the code taking part in the session: that is what the PIN is for.
 - Anyone on the same machine as an administrator.
 - Problems in Windows, VB-Cable, Android or a browser themselves: report those to their owners.
-- Wi-Fi networks that block or sniff traffic. Media is encrypted (DTLS-SRTP) and the pairing is authenticated, but
+- Wi-Fi networks that block or sniff traffic. Media (DTLS-SRTP) and all messages are encrypted, but
   Crosswire does not hide that two devices are talking.
 
 ## Supported versions

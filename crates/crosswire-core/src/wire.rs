@@ -156,6 +156,8 @@ pub const FEATURE_PHOTO: &str = "photo";
 /// In `Hello.features`: from a PC, that it works out the bitrate of the phone's camera ([`Message::Bitrate`]); from the
 /// phone, that it goes by that.
 pub const FEATURE_BITRATE: &str = "bitrate";
+/// In `Hello.features`, from a phone: it encrypts the control channel whenever the PC sends it a key (see `phone.rs`).
+pub const FEATURE_ENCRYPTED: &str = "encrypted";
 
 /// The extras this build understands, for `Hello.features`. `can_share_update`: an installer is at hand.
 pub fn our_features(can_share_update: bool) -> Vec<String> {

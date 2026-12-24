@@ -1,6 +1,7 @@
 // Connects and stops the phone page several times against ONE running PC listener (cli phone) and checks
 // that every cycle really delivers camera and microphone to the PC (regression: 2nd/3rd connect froze), also after
-// changing the camera, and that the phone's own picture goes on then (regression: it stayed paused).
+// changing the camera, and that the phone's own picture goes on then (regression: it stayed paused). Each cycle also sends
+// a photo and looks at the control channel's frames: apart from the greeting, all have to be encrypted (binary).
 // Usage: node scripts/test-phone-stress.mjs <cli.exe> <phone-web dir> <output dir> <msedge.exe>   (exit code 1 on failure)
 import { spawn } from 'node:child_process';
 import http from 'node:http';
@@ -74,6 +75,9 @@ try {
   out.title = await evalJS('document.title');
   out.hostField = await evalJS("document.getElementById('host').value");
   const withCamera = (process.env.CAM ?? '1') === '1';
+  await evalJS(`window.readable = 0;
+    const plainSend = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) { if (typeof data === 'string') window.readable++; return plainSend.call(this, data); };`);
   const cycles = Number(process.env.CYCLES || 4);
   out.cycles = [];
   for (let c = 1; c <= cycles; c++) {
@@ -88,16 +92,19 @@ try {
     if (withCamera) await evalJS("document.getElementById('flipBtn').click()");
     await sleep(4000);
     const selfView = !withCamera || await evalJS("(() => { const v = document.getElementById('selfView'); return !v.paused && v.currentTime > 1; })()");
+    if (withCamera) { await evalJS("document.getElementById('photoBtn').click()"); await sleep(1500); }
+    const encrypted = await evalJS('session.ctl.encrypted && window.readable === 0');
     const seg = cliOut.slice(mark);
+    const photo = !withCamera || /^PHOTO: \d+ bytes/m.test(seg);
     const maxOf = (re) => Math.max(0, ...[...seg.matchAll(re)].map((m) => Number(m[1])));
     const camFrames = maxOf(/\[Camera Play\][^\n]*frames (\d+)/g);
     const micPackets = maxOf(/\[Microphone Play\][^\n]*pkts (\d+)/g);
     const stats = await evalJS("[...document.querySelectorAll('#stats div')].map(d => d.textContent).join(' ; ')");
-    out.cycles.push({ c, state, selfView, micPackets, camFrames, stats });
+    out.cycles.push({ c, state, selfView, encrypted, photo, micPackets, camFrames, stats });
     await evalJS("document.getElementById('stopBtn').click()");
     await sleep(c % 2 ? 300 : 2500); // alternate quick and slow reconnects
   }
-  out.allOk = out.cycles.every((x) => /^Streaming/.test(x.state) && x.selfView && x.micPackets > 100 && x.camFrames > 30);
+  out.allOk = out.cycles.every((x) => /^Streaming/.test(x.state) && x.selfView && x.encrypted === true && x.photo && x.micPackets > 100 && x.camFrames > 30);
 } catch (e) {
   out.error = String(e && e.stack || e);
 } finally {

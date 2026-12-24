@@ -11,8 +11,8 @@ android {
         applicationId = "dev.keyerrorfinn.crosswire.phone"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.0.1"
+        versionCode = 15
+        versionName = "1.0.2"
     }
 
     // Release signing comes from the environment, so no key is ever stored in the repository. CI sets these from

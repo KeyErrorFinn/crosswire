@@ -12,6 +12,7 @@ publish.workspace = true
 name = "crosswire_core"
 
 [dependencies]
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
 anyhow = "1.0.105"
 base64 = "0.23.1"
 chacha20poly1305 = "0.11.0"
@@ -24,6 +25,7 @@ nnnoiseless = { version = "0.5", default-features = false }
 openh264 = "0.9.10"
 openh264-sys2 = "0.9.10"
 opus = "0.4.0"
+p256 = { version = "0.14.0", default-features = false, features = ["ecdh", "getrandom"] }
 qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 rand = "0.10.5"
 serde = { version = "1.0.230", features = ["derive"] }
