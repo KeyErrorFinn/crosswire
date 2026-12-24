@@ -71,7 +71,7 @@ impl PathDelays {
     /// One way through the network: half the round trip.
     fn network_ms(&self) -> Option<f32> {
         let rtt = self.rtt_us.load(Ordering::Relaxed);
-        (rtt > 0).then(|| rtt as f32 / 2000.0)
+        (rtt > 0).then_some(rtt as f32 / 2000.0)
     }
 
     /// Each reading carries one of the two values; the other one is kept.
