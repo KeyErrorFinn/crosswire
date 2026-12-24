@@ -14,8 +14,9 @@ use windows::Win32::Networking::WinHttp::*;
 
 use crate::elevate::{system_dir, Launch};
 
-/// The page the person is sent to. Fixed here, so that no answer from outside decides what is opened.
+/// The pages the person is sent to. Fixed here, so that no answer from outside decides what is opened.
 const PAGE: &str = "https://github.com/KeyErrorFinn/crosswire/releases/latest";
+const WEBSITE: &str = env!("CARGO_PKG_HOMEPAGE");
 /// An answer longer than this is not one we read.
 const MAX_ANSWER: usize = 1 << 20;
 
@@ -35,8 +36,17 @@ pub fn check() -> Result<Newest> {
 
 /// Open the newest release's page in the browser.
 pub fn open_page() -> Result<()> {
+    open(PAGE)
+}
+
+/// Open Crosswire's website in the browser.
+pub fn open_website() -> Result<()> {
+    open(WEBSITE)
+}
+
+fn open(page: &'static str) -> Result<()> {
     Launch {
-        file: Path::new(PAGE),
+        file: Path::new(page),
         args: "",
         folder: &system_dir(),
         as_admin: false,
@@ -163,6 +173,12 @@ mod tests {
 
     fn answer(tag: &str, prerelease: bool) -> Vec<u8> {
         format!(r#"{{"tag_name":"{tag}","draft":false,"prerelease":{prerelease},"assets":[]}}"#).into_bytes()
+    }
+
+    #[test]
+    fn the_website_is_set() {
+        // It comes from `homepage` in Cargo.toml; without one, Windows would open a folder instead of the browser.
+        assert!(WEBSITE.starts_with("https://"), "{WEBSITE:?}");
     }
 
     #[test]

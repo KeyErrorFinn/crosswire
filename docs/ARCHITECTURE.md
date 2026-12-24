@@ -157,7 +157,7 @@ The PC interface talks to Rust through these only:
   `start_discovery`, `set_muted`, `set_device`, `set_volume`, `set_latency_mode`, `set_mic_processing`,
   `start_mic_test` / `stop_mic_test`, `grow_window`, `set_mini`, `show_main`, `cable_setup_available` / `install_cable` (VB-CABLE),
   `set_lip_sync`, `test_sound`, `request_update` / `run_update`, `network_check`, `peer_mac` / `wake_pc`, `mic_users`,
-  `newest_release` / `open_release_page`, `set_tray_menu`, `service_status` / `set_service`, `set_follow`, `add_connection` / `stop_connection`,
+  `newest_release` / `open_release_page`, `open_website`, `set_tray_menu`, `service_status` / `set_service`, `set_follow`, `add_connection` / `stop_connection`,
   `pick_window` / `forget_window`, `follow_state`, plus the window, tray, firewall and start-up ones listed at the
   top of `ui/app.js`;
 - events `session-event` and `discovery-event` (payload shapes in `crates/crosswire-core/src/session/events.rs` and

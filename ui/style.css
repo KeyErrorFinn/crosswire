@@ -627,6 +627,7 @@ body.live .avatar::after { content: ""; position: absolute; right: -2px; top: -2
 .about-head .logo { width: 40px; height: 40px; border-radius: 9px; }
 .about-head strong { display: block; font: 700 19px var(--head); }
 .about-head span { color: var(--fg-3); font: 12.5px var(--mono); }
+.about .about-head .btn { margin: 0 0 0 auto; }
 .about p { color: var(--fg-2); }
 
 .log { overflow: auto; padding: 0 20px 24px; flex: 1; font-size: 13px; }

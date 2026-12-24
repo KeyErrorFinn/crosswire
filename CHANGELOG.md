@@ -6,6 +6,9 @@ that changes what people see.
 
 ## Unreleased
 
+- **A website:** [kef-crosswire.com](https://kef-crosswire.com/). **Settings > About** has a button for it, and Windows links to
+  it in its list of installed apps.
+
 ## 1.0.1 - 2026-12-24
 
 - **Phone, fixed: the picture got worse the longer it ran.** When something else used the network, such as a download, the

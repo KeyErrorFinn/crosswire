@@ -31,7 +31,8 @@ placeholder.
 4. **`## Validation`** (one short paragraph): which hosted checks passed, that digests were checked and the packages
    inspected, what was tried by hand, and a link to `docs/releases/X.Y.Z-validation.md`. Say only what was checked:
    don't list what was not tested here or in the README (the maintainer keeps track of that separately).
-5. Closing line: `Full list of changes: [CHANGELOG.md](https://github.com/KeyErrorFinn/crosswire/blob/vX.Y.Z/CHANGELOG.md).`
+5. Closing line: `Website: [kef-crosswire.com](https://kef-crosswire.com/). Full list of changes:
+   [CHANGELOG.md](https://github.com/KeyErrorFinn/crosswire/blob/vX.Y.Z/CHANGELOG.md).`
 
 Keep private paths, review prompts and personal data out. Assets attached to every release: the installer, the APK,
 `crosswire-X.Y.Z-source.zip` and `SHA256SUMS.txt`.

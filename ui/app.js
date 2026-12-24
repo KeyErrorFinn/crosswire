@@ -5,7 +5,7 @@
 //            start_listen{streams,pin?}, start_phone{streams,code?}, start_connect{streams,addr,pin}, stop_session,
 //            set_muted{kind,muted}, set_device{kind,deviceId}, set_volume{kind,percent}, set_latency_mode{smooth},
 //            set_mic_processing{denoise,autoLevel}, start_mic_test{deviceId}, stop_mic_test, preview_ack, start_discovery,
-//            newest_release -> {version,newer}, open_release_page,
+//            newest_release -> {version,newer}, open_release_page, open_website,
 //            set_mini{wanted,always}, show_main, fit_window{width,height}, grow_window{height} -> changed, set_lip_sync{on}, test_sound, request_update, run_update{path},
 //            network_check{ip}, peer_mac{ip}, wake_pc{mac}, mic_users{device}, set_tray_menu{menu:{pcs:[{id,name}],live,micMuted}},
 //            service_status, set_service{on,streams,pin},
@@ -1164,6 +1164,7 @@ async function checkRelease(asked) {
 }
 function openReleasePage() { invoke('open_release_page').catch((e) => log(String(e), 'warn')); }
 $('releaseBtn').onclick = openReleasePage;
+$('websiteBtn').onclick = () => invoke('open_website').catch((e) => log(String(e), 'warn'));
 $('releaseHideBtn').onclick = () => { settings.hiddenRelease = newestRelease?.version ?? null; saveSettings(); renderRelease(); };
 $('releaseCheckBtn').onclick = () => (newestRelease?.newer ? openReleasePage() : checkRelease(true));
 $('checkUpdates').onchange = (e) => { settings.checkUpdates = e.target.checked; saveSettings(); };

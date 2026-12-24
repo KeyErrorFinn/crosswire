@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 description = "Windows 11 virtual camera media source (COM DLL loaded by the Frame Server) and Windows 10 DirectShow capture filter. Receives NV12 frames through shared memory."

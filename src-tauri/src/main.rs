@@ -145,6 +145,7 @@ fn main() {
             system::virtual_camera_installed,
             system::newest_release,
             system::open_release_page,
+            system::open_website,
             system::device_name,
             system::virtual_machine,
             system::start_discovery,

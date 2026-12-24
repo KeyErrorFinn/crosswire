@@ -99,6 +99,12 @@ pub async fn open_release_page() -> Result<(), String> {
     blocking(release::open_page).await
 }
 
+/// Open Crosswire's website in the browser.
+#[tauri::command]
+pub async fn open_website() -> Result<(), String> {
+    blocking(release::open_website).await
+}
+
 /// Start browsing for devices on the LAN (idempotent).
 #[tauri::command]
 pub fn start_discovery(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {

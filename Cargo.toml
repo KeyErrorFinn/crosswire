@@ -7,6 +7,8 @@ version = "1.0.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/KeyErrorFinn/crosswire"
+# Also the link Windows shows for Crosswire in its list of installed apps (Tauri puts it in the installer).
+homepage = "https://kef-crosswire.com"
 rust-version = "1.95"
 publish = false
 
