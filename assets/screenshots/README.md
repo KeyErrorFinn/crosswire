@@ -24,6 +24,7 @@ with a headless browser at a fixed size. No real person, computer, address or ca
 | `pc-light.png` | The light theme |
 | `phone-setup.png` | The phone app before connecting: the three uses as picture tiles, with the webcam options |
 | `phone-live.png` | The phone sending its camera |
+| `phone-sideways.png` | The same, with the phone held sideways |
 | `phone-sound.png` | The phone as microphone and headphones |
 
 `../social-preview.png` is the picture GitHub shows for links to the repository: `../social-preview.html`, with the logo,

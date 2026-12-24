@@ -22,7 +22,7 @@ network: no account, no cloud server, and none of your sound or picture goes thr
   <a href="assets/screenshots/pc-live.png"><img src="assets/screenshots/pc-live.png" width="860" alt="A running session in a VM: its sound going out, the borrowed microphone and webcam coming in, with level meters, bit rates and the delay of each"></a>
 </p>
 
-**[Download](https://github.com/KeyErrorFinn/crosswire/releases)** ·
+**[Website](https://keyerrorfinn.github.io/crosswire/)** · **[Download](https://github.com/KeyErrorFinn/crosswire/releases)** ·
 [Get started](#get-started) · [Highlights](#highlights) · [Everything it does](#everything-it-does) ·
 [Safety and privacy](#safety-and-privacy) · [Build it yourself](#build-and-run)
 
@@ -346,6 +346,7 @@ src-tauri/               Tauri 2 app: a thin command layer over crosswire-core, 
 ui/                      PC interface: plain HTML, CSS and JS, no build step, free to restyle
 phone-web/               The phone page, bundled into the Android app
 android/                 Android app (Kotlin shell: permissions, QR scanner, foreground service)
+site/                    The website, one plain page without scripts
 scripts/                 Installer and APK builds, VM deploy, phone tests, release notes, charts, repository rules
 docs/                    Rules, do's and don'ts, architecture, research and plan, workflow guides, release validations
 ```

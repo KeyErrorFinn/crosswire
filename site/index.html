@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<!-- The project's website. scripts/build-site.py fills in the {{…}} parts and adds the pictures and fonts; see
+     docs/workflows/website.md. It has no scripts and loads nothing from anywhere else, and should stay that way. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Crosswire: your headset, mic and webcam on any PC or VM</title>
+<meta name="description" content="A free, open-source Windows app that sends your headphones, microphone and webcam to a virtual machine or a second PC, or turns your Android phone into a wireless webcam. Everything stays on your own network.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#12110f">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ebe7df">
+<link rel="canonical" href="{{site}}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Crosswire">
+<meta property="og:description" content="Your headset, mic and webcam, on whichever PC or virtual machine needs them. Free, open source, and nothing leaves your network.">
+<meta property="og:url" content="{{site}}">
+<meta property="og:image" content="{{site}}social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="The Crosswire app during a call, next to its name">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/barlow-sc-bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="bar">
+  <a class="brand" href="#main"><img src="icon.svg" width="40" height="40" alt="">Crosswire</a>
+  <nav aria-label="Page">
+    <a href="#phone">Phone</a>
+    <a href="#start">Get started</a>
+    <a href="#questions">Questions</a>
+    <a class="keep" href="https://github.com/KeyErrorFinn/crosswire">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+
+<section class="hero wrap">
+  <h1>Your headset, mic and webcam, on whichever PC needs them</h1>
+  <div class="intro">
+    <p>Crosswire is a free Windows app that sends your sound, microphone and webcam to a virtual machine or a second PC,
+      straight over your own network. Your Android phone can join in as a wireless webcam and mic.</p>
+    <p class="buttons">
+      <a class="btn main" href="{{exe_url}}">Download for Windows</a>
+      <a class="btn" href="{{apk_url}}">Get the phone app</a>
+    </p>
+    <p class="fine">Version {{version}}, for Windows 10 and 11, and Android 8 or newer</p>
+  </div>
+</section>
+
+<section class="wrap" aria-label="What you can connect">
+  <div class="patch">
+    <fieldset>
+      <legend>What do you want to do?</legend>
+      <label class="key"><input type="radio" name="use" id="use-vm" checked>
+        <span><strong>Take a call in a VM</strong> Your real mic and webcam go in. The call comes out of your headphones.</span></label>
+      <label class="key"><input type="radio" name="use" id="use-pc">
+        <span><strong>Hear a second PC</strong> Its sound plays on the headphones you already have on.</span></label>
+      <label class="key"><input type="radio" name="use" id="use-phone">
+        <span><strong>Use your phone</strong> It becomes a wireless webcam and mic, and can play the PC's sound.</span></label>
+    </fieldset>
+    <svg class="leads" viewBox="0 0 640 434" role="img" aria-label="Webcam and microphone leads go from your side to the other device, and a sound lead comes back to your headphones. For a second PC, only the sound lead is plugged in.">
+      <defs>
+        <path id="out" d="M-5 5 5-5M-4-5h9v9"/>
+        <path id="in" d="M5-5-5 5M4 5h-9v-9"/>
+        <g id="plug"><rect x="-13" y="-8" width="26" height="16" rx="3.5"/><path d="M-4-8v16"/></g>
+      </defs>
+      <rect class="desk" x="22" y="34" width="146" height="342" rx="12"/>
+      <g class="handset">
+        <rect x="22" y="22" width="146" height="366" rx="26" fill="#eee6d4" stroke="#eee6d4" stroke-width="16"/>
+        <rect x="22" y="22" width="146" height="366" rx="26" fill="#6e7470" stroke="#16181a" stroke-width="5"/>
+        <rect x="34" y="34" width="122" height="342" rx="15" fill="#222624" stroke="#16181a" stroke-width="3"/>
+      </g>
+      <g class="lead cam">
+        <path class="ink" d="M188 98C270 98 290 190 380 150"/>
+        <path class="wire" d="M188 98C270 98 290 190 380 150"/>
+        <path class="flow" d="M188 98C270 98 290 190 380 150"/>
+        <use class="near" href="#plug" x="178" y="98"/><use class="far" href="#plug"/>
+        <g class="way" transform="translate(281 139)"><circle r="16"/><use href="#out"/></g>
+      </g>
+      <g class="lead mic">
+        <path class="ink" d="M188 210C250 250 310 240 380 185"/>
+        <path class="wire" d="M188 210C250 250 310 240 380 185"/>
+        <path class="flow" d="M188 210C250 250 310 240 380 185"/>
+        <use class="near" href="#plug" x="178" y="210"/><use class="far" href="#plug"/>
+        <g class="way" transform="translate(281 233)"><circle r="16"/><use href="#out"/></g>
+      </g>
+      <g class="lead snd">
+        <path class="ink" d="M188 322C270 352 320 290 380 220"/>
+        <path class="wire" d="M188 322C270 352 320 290 380 220"/>
+        <path class="flow" d="M188 322C270 352 320 290 380 220"/>
+        <use class="near" href="#plug" x="178" y="322"/><use class="far" href="#plug"/>
+        <g class="way" transform="translate(292 308)"><circle r="16"/><use href="#in"/></g>
+      </g>
+      <image class="obj cam" href="art/obj-webcam.svg" x="51" y="54" width="88" height="88"/>
+      <image class="obj mic" href="art/obj-mic.svg" x="51" y="166" width="88" height="88"/>
+      <image class="obj snd" href="art/obj-headphones.svg" x="51" y="278" width="88" height="88"/>
+      <image href="art/dev-pc.svg" x="392" y="78" width="232" height="232"/>
+      <g class="on-screen vm">
+        <rect x="444" y="138" width="128" height="68" rx="4" fill="#3a3f3c" stroke="#a9aeaa" stroke-width="2.5"/>
+        <path d="M445 153h126" stroke="#a9aeaa" stroke-width="2.5"/>
+        <path d="M456 168h52M456 180h74M456 192h38" stroke="#6e7470" stroke-width="5" stroke-linecap="round"/>
+      </g>
+      <g class="on-screen picture">
+        <rect x="444" y="136" width="128" height="72" rx="4" fill="#566059"/>
+        <path d="M476 208c0-24 14-32 32-32s32 8 32 32z" fill="#2f4353" stroke="#16181a" stroke-width="3"/>
+        <circle cx="508" cy="162" r="15" fill="#d9a273" stroke="#16181a" stroke-width="3"/>
+        <path d="M491 164v-4a17 17 0 0 1 34 0v4" fill="none" stroke="#16181a" stroke-width="4"/>
+      </g>
+      <g class="names" text-anchor="middle">
+        <text class="vm pc" x="95" y="410">Your desk</text>
+        <text class="phone" x="95" y="427">Your phone</text>
+        <text class="vm" x="508" y="346">Your VM</text>
+        <text class="pc" x="508" y="346">Your second PC</text>
+        <text class="phone" x="508" y="346">Your PC</text>
+      </g>
+    </svg>
+  </div>
+</section>
+
+<section class="wrap live">
+  <h2>See every stream while it runs</h2>
+  <a class="shot" href="screenshots/pc-live.png"><img src="screenshots/pc-live.png" width="1770" height="1145" alt="Crosswire during a session in a VM: its sound going out, the borrowed microphone and webcam coming in, each with a level meter, bit rate and delay" loading="lazy"></a>
+  <ul class="notes">
+    <li>Teams, Zoom, browsers and OBS see an ordinary camera called "Crosswire Camera" and an ordinary microphone.</li>
+    <li>The delay you see is measured from one end to the other, for each stream.</li>
+    <li>Mute one stream without stopping the rest, or switch to another headset or webcam in the middle of a call.</li>
+  </ul>
+</section>
+
+<section class="wrap split">
+  <div>
+    <h2>Several VMs, one headset</h2>
+    <p>Stay connected to more than one VM or remote PC. Click into a VM's window and it gets your microphone and webcam.
+      The others wait with theirs off, and nothing reconnects when you switch.</p>
+    <p>Crosswire finds the windows of Hyper-V, VMware, VirtualBox, Remote Desktop and Citrix by the PC's name. For
+      anything else, you pick the window once.</p>
+  </div>
+  <a class="shot crop" href="screenshots/pc-follow.png"><img src="screenshots/pc-follow.png" width="1770" height="1227" alt="Two VMs connected at once: WORK-VM is in front and has the microphone and webcam, TEST-VM waits" loading="lazy"></a>
+</section>
+
+<section class="wrap mini">
+  <a class="shot" href="screenshots/pc-mini-desktop.png"><img src="screenshots/pc-mini-desktop.png" width="2360" height="940" alt="The mini window floating over another program, with a key for each stream and Stop" loading="lazy"></a>
+  <div>
+    <h2>Mute from anywhere</h2>
+    <p>Minimise Crosswire and a small bar stays on top of your other windows. Muting the webcam really closes it: its light
+      goes out, and the other side sees black.</p>
+  </div>
+</section>
+
+<section class="phone" id="phone">
+  <div class="wrap">
+    <div class="text">
+      <h2>Your phone is a good webcam</h2>
+      <p>Scan a QR code and it joins in: front or back camera at up to 1080p, held upright or sideways. It works as a
+        microphone and as headphones too.</p>
+      <p>The photo button puts a full-size picture straight on your PC's clipboard, which is handy for documents and
+        whiteboards.</p>
+    </div>
+    <a class="shot side" href="screenshots/phone-sideways.png"><img src="screenshots/phone-sideways.png" width="1828" height="760" alt="The phone held sideways while it sends its camera, with the buttons beside the picture" loading="lazy"></a>
+    <a class="shot up" href="screenshots/phone-setup.png"><img src="screenshots/phone-setup.png" width="600" height="1290" alt="The phone app before connecting: use this phone as microphone, webcam or headphones" loading="lazy"></a>
+    <a class="shot up" href="screenshots/phone-live.png"><img src="screenshots/phone-live.png" width="600" height="1290" alt="The phone held upright while it sends its camera, with mute, flip, photo and sound buttons" loading="lazy"></a>
+  </div>
+</section>
+
+<section class="wrap private">
+  <h2>It stays on your network</h2>
+  <dl>
+    <div><dt>No account, no server</dt><dd>Your devices talk to each other directly. No sound or picture goes through the
+      internet, and there's no telemetry.</dd></div>
+    <div><dt>Paired by PIN</dt><dd>Two PCs connect only after you type the 6&#8209;digit PIN that one of them shows. A phone scans
+      a QR code instead.</dd></div>
+    <div><dt>Encrypted</dt><dd>Everything between your devices is encrypted, and both PCs show the same code, so you know who
+      you're connected to.</dd></div>
+    <div><dt>One question to GitHub</dt><dd>At start, the PC app asks GitHub for the newest version number. It sends nothing
+      about you, and one switch turns it off.</dd></div>
+  </dl>
+</section>
+
+<section class="wrap start" id="start">
+  <h2>Get started</h2>
+  <div class="ways">
+    <div>
+      <h3>With a VM or a second PC</h3>
+      <ol>
+        <li>Install Crosswire on both.</li>
+        <li>On the one that needs your devices, pick <b>Borrow devices</b> and press <b>Start waiting</b>. It shows a PIN.</li>
+        <li>On the one with the headset and webcam, pick <b>Lend my devices</b>, choose the other PC and type the PIN.</li>
+        <li>In your call, choose <b>CABLE Output</b> as the microphone and <b>Crosswire Camera</b> as the camera.</li>
+      </ol>
+    </div>
+    <div>
+      <h3>With your phone</h3>
+      <ol>
+        <li>Install Crosswire on the PC, and the phone app on your phone.</li>
+        <li>On the PC, pick <b>Use my phone</b> and press <b>Show QR code</b>.</li>
+        <li>Open Crosswire on the phone and scan it.</li>
+      </ol>
+    </div>
+  </div>
+  <div class="files">
+    <a class="file" href="{{exe_url}}"><img src="art/dev-pc.svg" width="64" height="64" alt="">
+      <span><strong>Windows 10 or 11</strong><small>Download the installer, {{exe_size}}</small></span></a>
+    <a class="file" href="{{apk_url}}"><img src="art/dev-phone.svg" width="64" height="64" alt="">
+      <span><strong>Android 8 or newer</strong><small>Download the APK, {{apk_size}}</small></span></a>
+    <p>Version {{version}}, released {{date}}. <a href="{{release_url}}">What's new</a>, checksums and source code are on
+      GitHub, and so are <a href="https://github.com/KeyErrorFinn/crosswire/releases">older versions</a>.</p>
+  </div>
+</section>
+
+<section class="wrap questions" id="questions">
+  <h2>Questions</h2>
+  <div>
+    <details>
+      <summary>Windows warns me about the installer. Is that normal?</summary>
+      <p>Yes. The installer isn't signed yet, so Windows doesn't know it. Choose <b>More info</b>, then <b>Run anyway</b>. All
+        of the code is public, GitHub builds each release from it, and the checksums on the release page show whether your
+        download is the same file.</p>
+    </details>
+    <details>
+      <summary>What is VB-CABLE, and do I need it?</summary>
+      <p>It's a free virtual microphone by VB-Audio. You need it on a PC that <em>receives</em> a microphone, so that Teams or
+        Zoom has something to listen to. It comes with Crosswire's installer, and the app shows an <b>Install VB-CABLE</b>
+        button when it's missing. It isn't part of Crosswire, and VB-Audio accepts
+        <a href="https://vb-cable.com/">donations</a> for it.</p>
+    </details>
+    <details>
+      <summary>Which virtual machines work?</summary>
+      <p>Any that run Windows 10 or 11 and can reach your PC over the network. With Hyper-V's Default Switch the two don't find
+        each other by themselves, so type your PC's address in the VM, or use an External switch.</p>
+    </details>
+    <details>
+      <summary>How long is the delay?</summary>
+      <p>That depends on your network, so Crosswire shows you the real number for each stream while it runs. A cable is better
+        than Wi-Fi. If the sound breaks up, <b>Smooth</b> in the settings trades a little delay for fewer gaps.</p>
+    </details>
+    <details>
+      <summary>Is there a version for iPhone, Mac or Linux?</summary>
+      <p>No. The PC app is for Windows and the phone app for Android.</p>
+    </details>
+    <details>
+      <summary>Who makes it?</summary>
+      <p><a href="https://github.com/KeyErrorFinn">KeyErrorFinn</a>. The code, the tests and what was checked for each release are all public, so you can judge it for yourself.</p>
+    </details>
+    <details>
+      <summary>Something doesn't work. Where do I report it?</summary>
+      <p>Open an <a href="https://github.com/KeyErrorFinn/crosswire/issues">issue</a> on GitHub, or ask in the
+        <a href="https://github.com/KeyErrorFinn/crosswire/discussions">discussions</a>. Ideas and pull requests are welcome
+        too.</p>
+    </details>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Free and open source under the
+      <a href="https://github.com/KeyErrorFinn/crosswire/blob/master/LICENSE-MIT">MIT</a> or
+      <a href="https://github.com/KeyErrorFinn/crosswire/blob/master/LICENSE-APACHE">Apache-2.0</a> licence.
+      <a href="https://github.com/KeyErrorFinn/crosswire">Code</a>,
+      <a href="https://github.com/KeyErrorFinn/crosswire/blob/master/CHANGELOG.md">changelog</a> and
+      <a href="https://github.com/KeyErrorFinn/crosswire/blob/master/SECURITY.md">security contact</a>.</p>
+    <p>The screenshots show a simulated session with invented names and numbers. Crosswire isn't affiliated with any other
+      product of that name, or with Microsoft, Google, VB-Audio, Zoom or the makers of the other programs named here.</p>
+  </div>
+</footer>
+</body>
+</html>

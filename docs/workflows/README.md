@@ -9,5 +9,6 @@ check the result. Read the [project rules](../RULES.md) first.
 | [phone-page.md](phone-page.md) | Changing the phone page or the phone pairing |
 | [installer-name.md](installer-name.md) | Adding or renaming something the installer puts on a machine |
 | [screen-fix.md](screen-fix.md) | Fixing or polishing a screen on the PC or the phone |
+| [website.md](website.md) | Changing the website |
 | [release.md](release.md) | Publishing a release |
 | [release-description.md](release-description.md) | Writing the GitHub release description |

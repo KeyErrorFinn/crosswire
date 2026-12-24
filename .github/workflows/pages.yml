@@ -1,0 +1,71 @@
+# Builds the website (site/) and publishes it on GitHub Pages: when something on it changes, and after a release, so that
+# its download buttons lead to the newest version. Pull requests only build it. See docs/workflows/website.md.
+name: Website
+
+on:
+  push:
+    branches: [master]
+    paths: &paths
+      - site/**
+      - assets/icon.svg
+      - assets/social-preview.png
+      - assets/screenshots/**
+      - ui/art/**
+      - ui/fonts/**
+      - scripts/build-site.py
+      - .github/workflows/pages.yml
+  pull_request:
+    paths: *paths
+  release:
+    types: [published, edited, deleted]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    env:
+      PUBLISH: ${{ github.repository == 'KeyErrorFinn/crosswire' && github.event_name != 'pull_request' }}
+    outputs:
+      publish: ${{ env.PUBLISH }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A release starts this from its tag; the website is always the current one.
+          ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || github.ref }}
+      - id: pages
+        if: env.PUBLISH == 'true'
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          URL: ${{ steps.pages.outputs.base_url || 'https://keyerrorfinn.github.io/crosswire/' }}
+        run: python3 scripts/build-site.py _site --url "$URL"
+      - if: env.PUBLISH == 'true'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: _site
+
+  publish:
+    name: Publish
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
