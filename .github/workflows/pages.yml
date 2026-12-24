@@ -48,7 +48,7 @@ jobs:
       - name: Build
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          URL: ${{ steps.pages.outputs.base_url || 'https://keyerrorfinn.github.io/crosswire/' }}
+          URL: ${{ steps.pages.outputs.base_url || 'https://kef-crosswire.com/' }}
         run: python3 scripts/build-site.py _site --url "$URL"
       - if: env.PUBLISH == 'true'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
