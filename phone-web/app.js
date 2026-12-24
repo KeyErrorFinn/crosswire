@@ -252,20 +252,94 @@ function preferH264(transceiver) {
   } catch { /* browser without codec preferences: negotiate whatever matches */ }
 }
 
+/**
+ * Each packet of the microphone also holds the one before it (RED, RFC 2198): one that gets lost is there 10 ms later,
+ * without asking for it. PCs that do not know this leave it out of their answer.
+ */
+function preferRedundantSound(transceiver) {
+  try {
+    const { codecs } = RTCRtpSender.getCapabilities('audio');
+    const red = codecs.filter((c) => /\/red$/i.test(c.mimeType));
+    const opus = codecs.filter((c) => /\/opus$/i.test(c.mimeType));
+    if (red.length && opus.length) transceiver.setCodecPreferences([...red, ...opus]);
+  } catch { /* browser without codec preferences */ }
+}
+
 /** Highest video bitrate, and the one to begin with (WebRTC would start at 0.3 Mbps, with a small picture). */
 function videoRate() {
   return prefs.quality === '1080' ? { max: 10_000_000, start: 4_000_000 } : { max: 6_000_000, start: 2_500_000 };
 }
 
-/** What the phone should send, written into the PC's answer: that is where WebRTC takes these two from. */
-function tuneAnswer(sdp) {
-  const start = Math.round(videoRate().start / 1000);
+/**
+ * What the phone should send, written into the PC's answer: that is where WebRTC takes it from.
+ *
+ * WebRTC's own estimate of what the network carries gives way to all other traffic, down to a few kbit/s next to a long
+ * download. A PC that works this out better (`byPc`, see limitVideo) switches it off: without the "transport-cc"
+ * reports it does not look at delays, and it has a lower limit.
+ */
+function tuneAnswer(sdp, byPc) {
+  const [start, max] = [videoRate().start, videoRate().max].map((bps) => Math.round(bps / 1000));
+  const rates = `x-google-start-bitrate=${start}` + (byPc ? `;x-google-min-bitrate=${start};x-google-max-bitrate=${max}` : '');
+  if (byPc) sdp = sdp.replace(/^a=(rtcp-fb:\S+ transport-cc|extmap:\S+ \S+transport-wide-cc\S*)\r\n/gm, '');
   return sdp.split(/(?=^m=)/m).map((part) => {
     // Sound in packets of 10 ms instead of 20: a packet can only leave once all of it is recorded.
     if (part.startsWith('m=audio')) return part.replace(/\r\n$/, '\r\na=ptime:10\r\n');
-    if (part.startsWith('m=video')) return part.replace(/^(a=fmtp:\d+ .*profile-level-id=[^\r]*)/gm, `$1;x-google-start-bitrate=${start}`);
+    if (part.startsWith('m=video')) return part.replace(/^(a=fmtp:\d+ .*profile-level-id=[^\r]*)/gm, `$1;${rates}`);
     return part;
   }).join('');
+}
+
+/** Change how a track is sent. Returns whether the browser takes it: older ones do not know every setting. */
+async function setSending(sender, change) {
+  try {
+    const p = sender.getParameters();
+    p.encodings = p.encodings?.length ? p.encodings : [{}];
+    change(p, p.encodings[0]);
+    await sender.setParameters(p);
+    return true;
+  } catch { return false; }
+}
+
+/** Picture heights, and the bitrate from which each looks better than the next smaller one. */
+const SIZES = [[1080, 3_600_000], [720, 1_600_000], [540, 900_000], [360, 350_000], [240, 0]];
+
+/**
+ * The PC says how much video the network carries (phone_rate.rs): hold the encoder to that, with a picture size to
+ * match. WebRTC would choose the size too, but it starts small, takes long to go up, and goes back and forth, and every
+ * change costs a keyframe and, on many phones, a new start of the encoder.
+ */
+function limitVideo(s, bps) {
+  if (!(bps > 0)) return;
+  s.allowed = Math.min(Math.round(bps), videoRate().max);
+  tuneVideo(s);
+}
+
+/** Runs when the PC sends a new bitrate, and once a second. */
+function tuneVideo(s) {
+  const sender = s.pc.getSenders().find((x) => x.track?.kind === 'video');
+  if (!sender || !s.allowed) return;
+  s.tuning = (s.tuning || Promise.resolve()).then(() => {
+    const { width, height } = sender.track.getSettings();
+    const full = Math.min(width, height) || 720;
+    const was = Math.min(s.size || full, full);
+    const best = (room) => SIZES.find(([h, needs]) => h <= full && needs * room <= s.allowed)?.[0] ?? full;
+    // Larger with some room to spare. Smaller when this has been too much for a while (the PC sometimes asks for less
+    // for just a second), or is far too much.
+    const [smaller, larger] = [best(1) < was, best(1.25) > was];
+    s.sizeOffSince = smaller || larger ? s.sizeOffSince || performance.now() : null;
+    const long = s.sizeOffSince && performance.now() - s.sizeOffSince > (smaller ? 1500 : 4000);
+    const farTooMuch = s.allowed * 3 < (SIZES.find(([h]) => h <= was)?.[1] ?? 0);
+    if (long || farTooMuch) {
+      s.size = smaller ? best(1) : best(1.25);
+      s.sizeOffSince = null;
+    }
+    if (s.sent === `${s.allowed} ${s.size} ${full}`) return null;
+    s.sent = `${s.allowed} ${s.size} ${full}`;
+    return setSending(sender, (p, encoding) => {
+      encoding.maxBitrate = s.allowed;
+      if (s.ownSize) encoding.scaleResolutionDownBy = full / Math.min(s.size || full, full);
+    });
+  });
 }
 
 function gatheringDone(pc, ms = 2000) {
@@ -296,7 +370,7 @@ async function startSession(hosts, port, code) {
   setState('Connecting...', '', `${hosts[0]}:${port}`);
   const ctl = await openControlAny(hosts, port, code);
   const name = (android && android.deviceName && android.deviceName()) || 'Android phone';
-  await ctl.send({ type: 'hello', version: PROTOCOL_VERSION, name, streams: local });
+  await ctl.send({ type: 'hello', version: PROTOCOL_VERSION, name, streams: local, features: ['bitrate'] });
 
   let reply;
   try {
@@ -330,16 +404,22 @@ async function startSession(hosts, port, code) {
     if (intent.role === 'send') {
       const track = isVideo ? tracks.video : tracks.audio;
       const t = pc.addTransceiver(track, { direction: 'sendonly', streams: [stream] });
+      // Marks the packets as live sound and video. Wi-Fi sends those before downloads (WMM), and so do some routers.
+      await setSending(t.sender, (p, encoding) => { encoding.networkPriority = 'high'; });
       if (isVideo) {
         preferH264(t);
-        try {
-          const p = t.sender.getParameters();
-          p.encodings = p.encodings?.length ? p.encodings : [{}];
-          p.encodings[0].maxBitrate = videoRate().max;
-          p.encodings[0].maxFramerate = VIDEO_FPS;
+        await setSending(t.sender, (p, encoding) => {
+          encoding.maxBitrate = videoRate().max;
+          encoding.maxFramerate = VIDEO_FPS;
           p.degradationPreference = 'maintain-framerate';
-          await t.sender.setParameters(p);
-        } catch { /* optional tuning */ }
+        });
+        // Where the PC says how much may be sent, the size is chosen here as well (see tuneVideo).
+        s.ownSize = s.features.includes('bitrate')
+          && await setSending(t.sender, (p) => { p.degradationPreference = 'maintain-framerate-and-resolution'; });
+      } else {
+        preferRedundantSound(t);
+        // Twice what the browser gives a voice.
+        await setSending(t.sender, (p, encoding) => { encoding.maxBitrate = 64_000; });
       }
     } else {
       const t = pc.addTransceiver(isVideo ? 'video' : 'audio', { direction: 'recvonly' });
@@ -359,7 +439,7 @@ async function startSession(hosts, port, code) {
   const answer = await ctl.recv(10000);
   if (answer.type === 'error') throw new Error(answer.message);
   if (answer.type !== 'answer') throw new Error('Unexpected reply from the PC.');
-  await pc.setRemoteDescription({ type: 'answer', sdp: tuneAnswer(answer.sdp) });
+  await pc.setRemoteDescription({ type: 'answer', sdp: tuneAnswer(answer.sdp, s.features.includes('bitrate')) });
 
   return s;
 }
@@ -393,6 +473,7 @@ function watch(s) {
       for (;;) {
         try {
           const m = await s.ctl.recv(60 * 60 * 1000);
+          if (m.type === 'bitrate' && m.kind === 'camera') limitVideo(s, m.bps);
           if (m.type === 'bye') { s.byed = true; finish('The PC ended the session.'); return; }
         } catch { finish('connection closed'); return; }
       }
@@ -414,6 +495,7 @@ function watch(s) {
       });
       reportDelay(s, rep);
       watchLight(s, rep);
+      tuneVideo(s);
       const now = performance.now();
       const dt = (now - last.t) / 1000;
       const kbps = (a, b) => Math.max(0, Math.round(((a - b) * 8) / dt / 1000));

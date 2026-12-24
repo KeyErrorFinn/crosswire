@@ -6,6 +6,7 @@
 //! the other PC's Crosswire, so nothing is accepted from it before pairing.
 
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::os::windows::io::AsRawSocket;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -14,6 +15,7 @@ use windows::Win32::NetworkManagement::IpHelper::{
     GetBestInterface, GetIfEntry2, IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho, SendARP, ICMP_ECHO_REPLY,
     IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211, IP_SUCCESS, MIB_IF_ROW2,
 };
+use windows::Win32::Networking::WinSock::{setsockopt, SOCKET, SOL_SOCKET, SO_RCVBUF};
 
 /// Pings sent by [`check`].
 pub const PINGS: u32 = 30;
@@ -43,6 +45,16 @@ pub struct NetCheck {
 pub fn check(ip: Ipv4Addr) -> Result<NetCheck> {
     let rtts = ping(ip, PINGS)?;
     Ok(judge(PINGS, &rtts, link_kind(ip)))
+}
+
+/// How many bytes Windows keeps for a socket until the program reads them.
+pub(crate) fn set_receive_buffer(socket: &impl AsRawSocket, bytes: i32) -> Result<()> {
+    let socket = SOCKET(socket.as_raw_socket() as usize);
+    // SAFETY: the socket outlives the call, and the option takes an int.
+    match unsafe { setsockopt(socket, SOL_SOCKET, SO_RCVBUF, Some(&bytes.to_ne_bytes())) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error().into()),
+    }
 }
 
 /// Round trips of the pings that came back, ms, in order.

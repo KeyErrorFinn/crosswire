@@ -6,6 +6,17 @@ that changes what people see.
 
 ## Unreleased
 
+## 1.0.1 - 2026-12-24
+
+- **Phone, fixed: the picture got worse the longer it ran.** When something else used the network, such as a download, the
+  phone gave way to it until almost nothing was left of the picture. Now the PC finds out whether the phone is really
+  the cause, and tells it how much it can send. Needs the new version on both the PC and the phone.
+- **Phone: full size from the first second,** and it changes size far less often. Turning the phone costs one short
+  moment instead of a long recovery.
+- **Phone, fixed: the picture could stand still for a long time** after a pause in the network.
+- **Fewer gaps in the sound.** Each packet of sound also carries the one before it, so a single lost one is no longer
+  heard. The phone's microphone is sent in higher quality (64 kbps).
+
 ## 1.0.0 - 2026-12-23
 
 The first official release.

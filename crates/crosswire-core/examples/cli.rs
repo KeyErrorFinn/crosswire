@@ -103,9 +103,9 @@ fn config(args: &[String]) -> anyhow::Result<SessionConfig> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter("warn,crosswire_core=info")
-        .init();
+    let default = |_| "warn,crosswire_core=info".into();
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(default);
+    tracing_subscriber::fmt().with_env_filter(filter).init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 

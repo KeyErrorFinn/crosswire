@@ -52,13 +52,23 @@ sends and the other plays. Either side can start the connection.
    steps down by a quarter when more than 4 % is lost (at most every 0.9 s, not below 600 kb/s) and up by a tenth every
    4 s while under 1 % is lost, up to the chosen quality. str0m's own bandwidth estimator is not used: its pacer would
    hold back frames and keyframes, which costs delay.
+   **A phone's rate.** Browsers estimate what the network carries from growing delays, and give way to all other traffic:
+   next to a download that keeps a router's queue full, a phone's picture goes down to a few kb/s and stays there. So the
+   PC works it out instead (`phone_rate.rs`), from the numbers and sending times in the phone's RTP headers. When packets
+   start to wait or get lost, the phone sends less for a moment. If that empties the queue, it was the phone's own, and
+   it stays a little below what got through; if not, somebody else fills it, and the phone goes back to what it sent
+   (at most 4 Mb/s, less where it loses a lot). The phone hears the result in `bitrate` messages, keeps its encoder to
+   it and picks the picture size to match. Its answer from the PC has the `transport-cc` lines taken out, which switches
+   the browser's own estimate off.
 5. **Playout.** Each received stream has a jitter buffer whose target follows what it measures: the device's block,
    one packet and the spread of arrival times over the last few seconds, plus a margin (about 20 ms on a steady
    network; an underrun raises it for a while). Gentle resampling absorbs clock drift, and Opus conceals lost packets.
    **Smooth** mode raises the floor to 60 ms (video: a 120 ms display delay) for Wi-Fi and busy networks.
    The output device's own buffer is kept at little more than one block; it grows if the device runs dry.
    A sound packet that has not come after 15 ms counts as lost. Lost video is asked for again (NACK, answered over RTX,
-   which the phone page has to list in its codec preferences), and only if that fails is a keyframe requested.
+   which the phone page has to list in its codec preferences), and only if that fails is a keyframe requested, again
+   every 0.7 s until it is there. Each sound packet also holds the one before it (RED, RFC 2198), so a single lost one
+   costs nothing.
    Devices sit in a shared slot (`device.rs`) that the capture, render and camera threads watch, so a stream can move
    to another device without reconnecting.
 6. **Delay readout.** Each side measures its own part of every stream and the two exchange them about once a second
@@ -82,6 +92,8 @@ sends and the other plays. Either side can start the connection.
      offsets, size (at most 256 MB) and the hash, and saves the file as `Crosswire_<version>_x64-setup.exe` in its own
      temp folder; `update.rs` runs only a file of that name from that folder. The installer keeps a copy of itself in
      `installer\` for this.
+   - `bitrate`: the PC tells a phone in `bitrate` messages how much video it may send (see "A phone's rate"). Both have to
+     list it; otherwise the phone's browser decides by itself.
    - `photo`: the phone sends a JPEG in `photo_chunk` messages (at most 48 MB); the app decodes it with WIC, puts it on
      the clipboard (`CF_DIB`) and saves it in Pictures\Crosswire without overwriting (`photo.rs`).
 9. **Lip sync.** With a received microphone and a received webcam, the stats task compares their end-to-end delays and

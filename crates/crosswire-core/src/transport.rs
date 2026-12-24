@@ -13,6 +13,7 @@ use anyhow::{anyhow, Context, Result};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::media::{Direction, Frequency, KeyframeRequestKind, MediaKind, MediaTime, Mid, Pt};
 use str0m::net::{Protocol, Receive, Transmit};
+use str0m::rtp::{Extension, ExtensionMap};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, watch};
@@ -20,6 +21,7 @@ use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
 use crate::codec::FRAME_SAMPLES;
+use crate::phone_rate::PhoneRate;
 
 /// An encoded audio packet received from the peer.
 #[derive(Debug, Clone)]
@@ -49,6 +51,20 @@ pub enum PeerEvent {
         stream: usize,
         fraction: f32,
     },
+    /// What the phone may send its video with, in bit/s (see [`RtcPeer::watch_phone_rate`]).
+    PhoneRate(u32),
+}
+
+/// The RTP header extensions to use: str0m's standard ones without "video-orientation". With that one, a phone may
+/// leave its pictures lying on their side and only note which way is up, which nothing here reads.
+fn extensions() -> ExtensionMap {
+    let mut map = ExtensionMap::empty();
+    for (id, extension) in ExtensionMap::standard().iter() {
+        if *extension != Extension::VideoOrientation {
+            map.set(id, extension.clone());
+        }
+    }
+    map
 }
 
 /// Local IPv4 addresses worth offering as ICE host candidates.
@@ -84,11 +100,20 @@ struct Slot {
     started: Option<Instant>,
 }
 
+/// A packet from the network.
+struct Datagram {
+    /// The socket it came to.
+    socket: usize,
+    source: SocketAddr,
+    arrived: Instant,
+    data: Vec<u8>,
+}
+
 pub struct RtcPeer {
     rtc: Rtc,
     sockets: Vec<Arc<UdpSocket>>,
     local_addrs: Vec<SocketAddr>,
-    net_rx: mpsc::Receiver<(usize, SocketAddr, Vec<u8>)>,
+    net_rx: mpsc::Receiver<Datagram>,
     recv_tasks: Vec<JoinHandle<()>>,
     /// One slot per stream, in m-line order.
     slots: Vec<Slot>,
@@ -100,6 +125,7 @@ pub struct RtcPeer {
     ev_queue: VecDeque<Event>,
     /// Stream indexes (receiving video) for which the owner wants the sender to emit a keyframe.
     pli_rx: Option<mpsc::UnboundedReceiver<usize>>,
+    phone_rate: Option<PhoneRate>,
 }
 
 impl Drop for RtcPeer {
@@ -117,7 +143,8 @@ impl RtcPeer {
 
         let mut rtc = Rtc::builder()
             .clear_codecs()
-            .enable_opus(true, false)
+            // With RED: a phone puts each packet of its microphone into the next one again, which covers losses.
+            .enable_opus(true, true)
             .enable_h264(true)
             .set_reordering_size_audio(4)
             // Packets hardly ever overtake each other on a local network, so a missing one is lost. Waiting for four
@@ -126,6 +153,7 @@ impl RtcPeer {
             .set_reordering_size_video(16)
             // Round trip and loss readings for the delay readout and the video bitrate.
             .set_stats_interval(Some(Duration::from_secs(1)))
+            .set_extension_map(extensions())
             .build(Instant::now());
 
         let (net_tx, net_rx) = mpsc::channel(512);
@@ -140,6 +168,10 @@ impl RtcPeer {
                     continue;
                 }
             };
+            // Room for a keyframe while this program is busy: Windows keeps only 64 KB otherwise and drops the rest.
+            if let Err(e) = crate::net::set_receive_buffer(&*sock, 1 << 20) {
+                debug!("receive buffer of {ip}: {e}");
+            }
             let addr = sock.local_addr()?;
             let cand = Candidate::host(addr, "udp").map_err(|e| anyhow!("candidate {addr}: {e}"))?;
             rtc.add_local_candidate(cand);
@@ -149,8 +181,14 @@ impl RtcPeer {
                 let mut buf = vec![0u8; 2048];
                 loop {
                     match s2.recv_from(&mut buf).await {
-                        Ok((n, src)) => {
-                            if tx2.send((idx, src, buf[..n].to_vec())).await.is_err() {
+                        Ok((n, source)) => {
+                            let datagram = Datagram {
+                                socket: idx,
+                                source,
+                                arrived: Instant::now(),
+                                data: buf[..n].to_vec(),
+                            };
+                            if tx2.send(datagram).await.is_err() {
                                 break;
                             }
                         }
@@ -184,6 +222,7 @@ impl RtcPeer {
             tx_queue: VecDeque::new(),
             ev_queue: VecDeque::new(),
             pli_rx: None,
+            phone_rate: None,
         })
     }
 
@@ -226,6 +265,11 @@ impl RtcPeer {
             .accept_offer(offer)
             .map_err(|e| anyhow!("accept offer: {e}"))?;
         Ok(answer.to_sdp_string())
+    }
+
+    /// Work out what the phone that made this offer may send its video with ([`PeerEvent::PhoneRate`]).
+    pub fn watch_phone_rate(&mut self, offer: &str) {
+        self.phone_rate = Some(PhoneRate::for_offer(offer, Instant::now()));
     }
 
     pub fn accept_answer(&mut self, sdp: &str) -> Result<()> {
@@ -331,7 +375,7 @@ impl RtcPeer {
     ) -> Result<()> {
         enum Wake {
             Timeout,
-            Net(usize, SocketAddr, Vec<u8>),
+            Net(Datagram),
             Frame(usize, Vec<u8>),
             Pli(usize),
             Stop,
@@ -397,7 +441,7 @@ impl RtcPeer {
             let wake = tokio::select! {
                 _ = sleep => Wake::Timeout,
                 r = self.net_rx.recv() => match r {
-                    Some((i, s, b)) => Wake::Net(i, s, b),
+                    Some(d) => Wake::Net(d),
                     None => Wake::Closed,
                 },
                 f = frames.recv() => match f {
@@ -423,16 +467,21 @@ impl RtcPeer {
                         .handle_input(Input::Timeout(Instant::now()))
                         .map_err(|e| anyhow!("rtc timeout: {e}"))?;
                 }
-                Wake::Net(idx, source, buf) => {
-                    let destination = self.local_addrs[idx];
-                    let Ok(contents) = buf.as_slice().try_into() else {
+                Wake::Net(d) => {
+                    if let Some(rate) = &mut self.phone_rate {
+                        if let Some(bps) = rate.on_packet(d.arrived, &d.data) {
+                            let _ = events.send(PeerEvent::PhoneRate(bps));
+                        }
+                    }
+                    let destination = self.local_addrs[d.socket];
+                    let Ok(contents) = d.data.as_slice().try_into() else {
                         continue;
                     };
                     let input = Input::Receive(
                         Instant::now(),
                         Receive {
                             proto: Protocol::Udp,
-                            source,
+                            source: d.source,
                             destination,
                             contents,
                         },

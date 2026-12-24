@@ -9,12 +9,12 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, Result};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
-use tracing::info;
+use tracing::{debug, info};
 
 use crate::audio::{Gauge, Meter};
 use crate::jitter::Playout;
 use crate::transport::PeerEvent;
-use crate::wire::{Message, Role, StreamIntent, StreamKind, FEATURE_LATENCY};
+use crate::wire::{Message, Role, StreamIntent, StreamKind, FEATURE_BITRATE, FEATURE_LATENCY};
 
 use super::config::{SessionConfig, StreamConfig};
 use super::control::{Control, SoundFlow, Switches};
@@ -220,6 +220,7 @@ async fn run_streams(
     let mut control = tokio::spawn(control.run(outgoing));
 
     // An older app would end the session on a message it does not know, so readings go only to those that do.
+    let phone_rate = peer.has(FEATURE_BITRATE).then(|| to_peer.clone());
     let to_peer = peer.has(FEATURE_LATENCY).then_some(to_peer);
     let stats = tokio::spawn(stats::run(
         running,
@@ -246,6 +247,7 @@ async fn run_streams(
         delays,
         rate,
         allowed_bps,
+        phone_rate,
     };
     let dispatch = tokio::spawn(dispatch.run(peer_events));
 
@@ -288,6 +290,8 @@ struct Dispatch {
     /// The sent video stream and its bitrate control.
     rate: Option<(usize, RateControl)>,
     allowed_bps: Arc<AtomicU32>,
+    /// To a phone that goes by our bitrate for its camera.
+    phone_rate: Option<mpsc::UnboundedSender<Message>>,
 }
 
 impl Dispatch {
@@ -320,6 +324,13 @@ impl Dispatch {
             PeerEvent::KeyframeRequest { stream } => {
                 if let Some(k) = self.keyframes.get(stream) {
                     k.store(true, Ordering::Relaxed);
+                }
+            }
+            PeerEvent::PhoneRate(bps) => {
+                debug!("the phone may send {} kbit/s", bps / 1000);
+                if let Some(to_phone) = &self.phone_rate {
+                    let kind = StreamKind::Camera;
+                    let _ = to_phone.send(Message::Bitrate { kind, bps });
                 }
             }
             PeerEvent::RoundTrip(rtt) => self.delays.set_round_trip(rtt),

@@ -115,6 +115,12 @@ pub enum Message {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         at_least: bool,
     },
+    /// "Send this stream with at most so many bit/s": what the network carries, as the receiving side works it out (only
+    /// to a phone that listed [`FEATURE_BITRATE`]).
+    Bitrate {
+        kind: StreamKind,
+        bps: u32,
+    },
     /// "Play a test chime in the sound you send me" (only to a peer that listed [`FEATURE_TEST_SOUND`]).
     TestSound,
     /// "Send me your installer" (only to a peer that listed [`FEATURE_UPDATE`]).
@@ -147,12 +153,17 @@ pub const FEATURE_UPDATE: &str = "update";
 /// In `Hello.features`: this side takes photos from a phone ([`Message::PhotoChunk`]).
 pub const FEATURE_PHOTO: &str = "photo";
 
+/// In `Hello.features`: from a PC, that it works out the bitrate of the phone's camera ([`Message::Bitrate`]); from the
+/// phone, that it goes by that.
+pub const FEATURE_BITRATE: &str = "bitrate";
+
 /// The extras this build understands, for `Hello.features`. `can_share_update`: an installer is at hand.
 pub fn our_features(can_share_update: bool) -> Vec<String> {
     let mut f = vec![
         FEATURE_LATENCY.to_string(),
         FEATURE_TEST_SOUND.to_string(),
         FEATURE_PHOTO.to_string(),
+        FEATURE_BITRATE.to_string(),
     ];
     if can_share_update {
         f.push(FEATURE_UPDATE.to_string());
@@ -501,6 +512,10 @@ mod tests {
                 count: 3,
                 data: "AAEC".into(),
             },
+            Message::Bitrate {
+                kind: StreamKind::Camera,
+                bps: 2_500_000,
+            },
         ] {
             let json = serde_json::to_string(&m).unwrap();
             let back: Message = serde_json::from_str(&json).unwrap();
@@ -509,6 +524,15 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&Message::TestSound).unwrap(),
             r#"{"type":"test_sound"}"#
+        );
+        // The phone's page reads this one.
+        let bitrate = Message::Bitrate {
+            kind: StreamKind::Camera,
+            bps: 2_500_000,
+        };
+        assert_eq!(
+            serde_json::to_string(&bitrate).unwrap(),
+            r#"{"type":"bitrate","kind":"camera","bps":2500000}"#
         );
     }
 

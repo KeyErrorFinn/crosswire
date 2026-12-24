@@ -40,6 +40,7 @@ crates/crosswire-core/    All logic (no UI)
   src/wire.rs             PC pairing: SPAKE2 key exchange, ChaCha20-Poly1305 control channel
   src/phone.rs            Phone pairing: WebSocket + HMAC-SHA256 with the QR code's pairing code
   src/transport.rs        WebRTC (str0m), host candidates only
+  src/phone_rate.rs       How much video a phone may send, worked out from its packets
   src/discovery.rs        mDNS (_crosswire._tcp)
   src/session/            Orchestration: listen, connect, pairing, media, control, stats (module table in mod.rs)
   src/vcam.rs, firewall.rs  Virtual camera registration/feed, Windows Firewall rule helper

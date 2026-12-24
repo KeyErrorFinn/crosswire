@@ -12,6 +12,7 @@ pub mod instance;
 pub mod jitter;
 pub mod net;
 pub mod phone;
+mod phone_rate;
 pub mod photo;
 pub mod release;
 pub mod service;

@@ -15,7 +15,7 @@ use crate::phone::{self, WsChannel};
 use crate::transport::RtcPeer;
 use crate::wire::{
     negotiate, our_features, version_newer, Message, RecvError, Role, SecureChannel, StreamIntent, StreamKind,
-    FEATURE_TEST_SOUND, FEATURE_UPDATE, PROTOCOL_VERSION,
+    FEATURE_BITRATE, FEATURE_TEST_SOUND, FEATURE_UPDATE, PROTOCOL_VERSION,
 };
 
 use super::config::SessionConfig;
@@ -327,6 +327,9 @@ pub(super) async fn accept(
     let sdp = phone::fix_candidates(&sdp, remote);
     let mut rtc = RtcPeer::new(cfg.allow_loopback).await?;
     let answer = rtc.accept_offer(&sdp, kinds.len())?;
+    if features.iter().any(|f| f == FEATURE_BITRATE) {
+        rtc.watch_phone_rate(&sdp);
+    }
     ctrl.send(&Message::Answer { sdp: answer }).await?;
     attempts.right();
     Ok(Paired {

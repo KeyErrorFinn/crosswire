@@ -215,6 +215,34 @@ impl VideoPacer {
     }
 }
 
+/// Keeps asking for a keyframe until one is there. The one that was asked for can get lost as well, and without it the
+/// picture would stand still for as long as nothing else goes missing.
+#[derive(Default)]
+struct KeyframeNeed {
+    needed: bool,
+    asked: Option<Instant>,
+}
+
+impl KeyframeNeed {
+    /// Long enough for the request, the encoder and a large frame on a slow network.
+    const AGAIN: Duration = Duration::from_millis(700);
+
+    /// Call for every frame that arrives; `gap`: something before it is missing. Returns whether to ask now.
+    fn on_frame(&mut self, gap: bool, data: &[u8], now: Instant) -> bool {
+        self.needed = (self.needed || gap) && !has_keyframe(data);
+        let ask = self.needed && self.asked.is_none_or(|t| now.duration_since(t) >= Self::AGAIN);
+        if ask {
+            self.asked = Some(now);
+        }
+        ask
+    }
+}
+
+/// Whether an H.264 frame (Annex B) is one that decoding can start with: it has an IDR slice, NAL unit type 5.
+fn has_keyframe(data: &[u8]) -> bool {
+    data.windows(4).any(|w| w[..3] == [0, 0, 1] && w[3] & 0x1f == 5)
+}
+
 /// Video is decoded on its own thread so a slow decode/preview can never delay audio packets
 /// (which share the dispatch task).
 ///
@@ -226,8 +254,10 @@ pub(super) struct RxVideo {
     pending: Arc<AtomicUsize>,
     stream: usize,
     pli: mpsc::UnboundedSender<usize>,
-    last_pli: Option<Instant>,
+    keyframe: KeyframeNeed,
     seen_first: bool,
+    /// The decoder was too busy for the last frame.
+    dropped: bool,
 }
 
 impl RxVideo {
@@ -293,39 +323,28 @@ impl RxVideo {
             pending,
             stream,
             pli,
-            last_pli: None,
+            keyframe: KeyframeNeed::default(),
             seen_first: false,
+            dropped: false,
         }
-    }
-
-    /// Ask the sender for a keyframe (at most about once a second).
-    fn request_keyframe(&mut self) {
-        let now = Instant::now();
-        if self
-            .last_pli
-            .is_some_and(|t| now.duration_since(t) < Duration::from_secs(1))
-        {
-            return;
-        }
-        self.last_pli = Some(now);
-        let _ = self.pli.send(self.stream);
     }
 
     fn on_packet(&mut self, p: &RxPacket, c: &Counters) {
-        if !self.seen_first {
-            self.seen_first = true;
-            self.request_keyframe(); // a clean start regardless of where the sender is in its GOP
-        }
         if !p.contiguous {
             c.lost.fetch_add(1, Ordering::Relaxed);
-            self.request_keyframe();
+        }
+        // Also at the start, wherever the sender is between its keyframes.
+        let gap = !p.contiguous || !self.seen_first || self.dropped;
+        (self.seen_first, self.dropped) = (true, false);
+        if self.keyframe.on_frame(gap, &p.data, Instant::now()) {
+            let _ = self.pli.send(self.stream);
         }
         c.bytes.fetch_add(p.data.len() as u64, Ordering::Relaxed);
         self.pending.fetch_add(1, Ordering::Relaxed);
         if self.tx.try_send((p.clone(), Instant::now())).is_err() {
             self.pending.fetch_sub(1, Ordering::Relaxed);
             c.lost.fetch_add(1, Ordering::Relaxed); // decoder busy: drop and resync on a keyframe
-            self.request_keyframe();
+            self.dropped = true;
         }
     }
 }
@@ -393,6 +412,23 @@ impl RxPipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_keyframe_is_asked_for_again() {
+        let key = [0, 0, 0, 1, 0x67, 1, 2, 0, 0, 0, 1, 0x68, 3, 0, 0, 1, 0x65, 9, 9];
+        let other = [0, 0, 0, 1, 0x41, 0x65, 0x65, 0, 0, 2];
+        assert!(has_keyframe(&key) && !has_keyframe(&other));
+
+        let (mut need, t0) = (KeyframeNeed::default(), Instant::now());
+        let at = |n: u64| t0 + ms(n);
+        assert!(!need.on_frame(false, &other, at(0)));
+        assert!(need.on_frame(true, &other, at(33)));
+        // It does not come, and nothing else goes missing either.
+        let asked = (2..60).filter(|i| need.on_frame(false, &other, at(i * 33))).count();
+        assert_eq!(asked, 2, "in two seconds");
+        assert!(!need.on_frame(true, &key, at(2100)));
+        assert!((64..100).all(|i| !need.on_frame(false, &other, at(i * 33))));
+    }
 
     const FRAME: u64 = 3000; // 30 fps at 90 kHz
     const DECODING: Duration = Duration::from_millis(3);
