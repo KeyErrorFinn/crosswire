@@ -1,7 +1,7 @@
 # Changing the website
 
 The website is one page, [`site/index.html`](../../site/index.html) with [`site/style.css`](../../site/style.css), published
-at <https://keyerrorfinn.github.io/crosswire/> by [`pages.yml`](../../.github/workflows/pages.yml).
+at <https://kef-crosswire.com/> by [`pages.yml`](../../.github/workflows/pages.yml).
 
 ## Rules
 
@@ -29,3 +29,7 @@ with the keyboard only.
 
 A push to `master` that touches the page or its pictures publishes it. So does a new release, which updates the version
 and the download buttons; there is nothing to do by hand.
+
+The address is the custom domain in the repository's **Settings > Pages**, so there is no `CNAME` file. The build asks
+GitHub for it and writes it into the page (the canonical address and the link preview). After changing the domain, run the
+**Website** workflow by hand once DNS and HTTPS work.

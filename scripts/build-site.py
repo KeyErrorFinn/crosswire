@@ -102,7 +102,7 @@ def check(out: Path) -> list[str]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("out", type=Path)
-    parser.add_argument("--url", default="https://keyerrorfinn.github.io/crosswire/", help="where the site will be")
+    parser.add_argument("--url", default="https://kef-crosswire.com/", help="where the site will be")
     args = parser.parse_args()
 
     shutil.copytree(ROOT / "site", args.out, dirs_exist_ok=True)

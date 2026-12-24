@@ -22,7 +22,7 @@ network: no account, no cloud server, and none of your sound or picture goes thr
   <a href="assets/screenshots/pc-live.png"><img src="assets/screenshots/pc-live.png" width="860" alt="A running session in a VM: its sound going out, the borrowed microphone and webcam coming in, with level meters, bit rates and the delay of each"></a>
 </p>
 
-**[Website](https://keyerrorfinn.github.io/crosswire/)** · **[Download](https://github.com/KeyErrorFinn/crosswire/releases)** ·
+**[Website](https://kef-crosswire.com/)** · **[Download](https://github.com/KeyErrorFinn/crosswire/releases)** ·
 [Get started](#get-started) · [Highlights](#highlights) · [Everything it does](#everything-it-does) ·
 [Safety and privacy](#safety-and-privacy) · [Build it yourself](#build-and-run)
 
