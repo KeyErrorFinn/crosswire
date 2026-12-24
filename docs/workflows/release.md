@@ -45,6 +45,9 @@ unsigned.
   $env:VT_API_KEY = "<key>"; python scripts/virustotal.py <folder with the packages>
   ```
 
+The commit numbers in the notes up to 1.0.1 were brought up to date on 2026-12-24, when the commit messages were tidied
+up. The checks they describe ran on the same code under its earlier numbers.
+
 ## Publishing
 
 Write the description in the layout of [release-description.md](release-description.md), then:

@@ -420,4 +420,6 @@ option. It is not affiliated with Microsoft, Google, VB-Audio or the makers of t
 [third-party notices](THIRD_PARTY_NOTICES.md) and the [list of Rust crates and their licences](docs/THIRD_PARTY_LICENSES.md).
 Nothing here is legal advice.
 
+I used AI to help develop Crosswire.
+
 Created in [T3 Code](https://t3.codes).

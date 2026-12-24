@@ -29,6 +29,8 @@ From [docs/RULES.md](docs/RULES.md):
 - Don't commit agent or editor configuration that runs commands (hooks, tasks that run when a folder opens).
 - Don't edit `.github/workflows/` as part of a feature change.
 - Don't commit, push, tag or open pull requests unless the person asked you to.
+- Don't credit yourself or any other tool in commits, pull requests, release notes or files: no co-author lines and no
+  "generated with" footers. The README says once that AI helped.
 
 ## Repo map
 
