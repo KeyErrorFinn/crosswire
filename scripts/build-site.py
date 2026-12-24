@@ -3,9 +3,9 @@
 
     python scripts/build-site.py <output folder> [--url https://example.com/crosswire/]
 
-Copies the page, adds the pictures, drawings and fonts that the repository already has, and fills in the newest
+Copies the pages, adds the pictures, drawings and fonts that the repository already has, and fills in the newest
 published release: its version, date, and the addresses and sizes of its two packages. It asks GitHub for those (with
-GITHUB_TOKEN if that is set). Exits 1 if anything on the page is missing or would be loaded from somewhere else.
+GITHUB_TOKEN if that is set). Exits 1 if anything on a page is missing or would be loaded from somewhere else.
 """
 
 import argparse
@@ -84,19 +84,19 @@ class Loads(HTMLParser):
             self.links.append(a.get("href", ""))
 
 
-def check(out: Path) -> list[str]:
-    page = (out / "index.html").read_text(encoding="utf-8")
-    problems = [f"index.html: {part} was not filled in" for part in sorted(set(re.findall(r"{{\w+}}", page)))]
+def check(page: Path) -> list[str]:
+    text = page.read_text(encoding="utf-8")
+    problems = [f"{part} was not filled in" for part in sorted(set(re.findall(r"{{\w+}}", text)))]
     loads = Loads()
-    loads.feed(page)
-    styles = re.findall(r'url\("?([^")]+)"?\)', (out / "style.css").read_text(encoding="utf-8"))
+    loads.feed(text)
+    styles = re.findall(r'url\("?([^")]+)"?\)', (page.parent / "style.css").read_text(encoding="utf-8"))
     for name in loads.files + styles + [link for link in loads.links if not link.startswith(("https://", "#"))]:
         if re.match(r"(\w+:)?//|\w+:", name):
             problems.append(f"{name}: the page must not load anything from elsewhere")
-        elif not (out / name).is_file():
+        elif not (page.parent / name).is_file():
             problems.append(f"{name}: missing")
     problems += [f"{link}: no such place on the page" for link in loads.links if link[:1] == "#" and link[1:] not in loads.ids]
-    return problems
+    return [f"{page.name}: {problem}" for problem in problems]
 
 
 def main() -> None:
@@ -111,14 +111,15 @@ def main() -> None:
         to.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / source, to)
 
-    page = args.out / "index.html"
-    text = page.read_text(encoding="utf-8")
     values = {"site": args.url.rstrip("/") + "/", **newest_release()}
-    for name, value in values.items():
-        text = text.replace("{{" + name + "}}", value)
-    page.write_text(text, encoding="utf-8", newline="\n")
+    pages = [args.out / page.name for page in sorted((ROOT / "site").glob("*.html"))]
+    for page in pages:
+        text = page.read_text(encoding="utf-8")
+        for name, value in values.items():
+            text = text.replace("{{" + name + "}}", value)
+        page.write_text(text, encoding="utf-8", newline="\n")
 
-    if problems := check(args.out):
+    if problems := [problem for page in pages for problem in check(page)]:
         sys.exit("\n".join(["The website is not right:", *(f"  - {p}" for p in problems)]))
     print(f"Website for {values['version']} in {args.out}")
 

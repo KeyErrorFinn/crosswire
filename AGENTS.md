@@ -56,7 +56,7 @@ src-tauri/                Tauri 2 app: thin command layer over crosswire-core (m
 ui/                       PC interface: plain HTML/CSS/JS, no build step
 phone-web/                Phone page (HTML/JS/CSS), bundled into the Android app as assets
 android/                  Kotlin shell: permissions, QR scanner, foreground service
-site/                     The website (GitHub Pages): one page, no scripts; docs/workflows/website.md
+site/                     The website (GitHub Pages): one page and the privacy policy, no scripts; docs/workflows/website.md
 scripts/                  Installer/APK builds, VM deploy, app and phone tests, release notes, charts, check-rules.py,
                           check-csp.py
 docs/                     RULES, DOS-AND-DONTS, ARCHITECTURE, DEPENDENCY_REVIEW, workflows/, releases/

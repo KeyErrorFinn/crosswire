@@ -101,8 +101,10 @@ class MainActivity : Activity() {
                 loader.shouldInterceptRequest(request.url)
 
             // The page never leaves the app: anything else would get the bridge and the microphone too.
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                !isOwnPage(request.url)
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (request.url.toString() == PRIVACY_URL) openPrivacyPolicy()
+                return !isOwnPage(request.url)
+            }
         }
         web.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
@@ -174,6 +176,11 @@ class MainActivity : Activity() {
     private fun linkQuery(intent: Intent?): String {
         val data: Uri = intent?.data ?: return ""
         return if (data.scheme == "crosswire") "?link=" + Uri.encode(data.toString()) else ""
+    }
+
+    private fun openPrivacyPolicy() {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_URL))) }
+            .onFailure { Toast.makeText(this, "No browser found. The address is $PRIVACY_URL", Toast.LENGTH_LONG).show() }
     }
 
     private fun isOwnPage(url: Uri): Boolean =
@@ -319,6 +326,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val START_URL = "https://appassets.androidplatform.net/index.html"
+        private const val PRIVACY_URL = "https://kef-crosswire.com/privacy.html"
         private const val REQ_MEDIA = 1
         private const val REQ_NOTIFICATIONS = 2
     }

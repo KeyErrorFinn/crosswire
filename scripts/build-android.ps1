@@ -4,12 +4,18 @@
   Output: android\app\build\outputs\apk\debug\app-debug.apk
   Install on a phone with USB debugging:   adb install -r <that file>
 
+  -Play builds the signed bundle for Google Play instead (docs/workflows/play-store.md):
+  androidppuild\outputsundle
+eleasepp-release.aab
+
   Needs the Android SDK (Android Studio installs it) and a JDK 17-21. The page the app shows lives in
   the phone-web folder and is bundled automatically.
 #>
+param([switch]$Play)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $android = Join-Path $root 'android'
+if ($Play -and -not $env:CROSSWIRE_KEYSTORE) { throw 'Google Play only takes a signed bundle. Set the CROSSWIRE_KEYSTORE variables first (docs/workflows/play-store.md).' }
 
 # A JDK Gradle 8.14 can run on: JAVA_HOME if it is 17-21, else look in the usual places.
 function Test-Jdk($dir) {
@@ -38,7 +44,8 @@ if (-not (Test-Path $props)) {
 
 Push-Location $android
 try {
-  & .\gradlew.bat :app:assembleDebug --no-daemon
+  & .\gradlew.bat $(if ($Play) { ':app:bundleRelease' } else { ':app:assembleDebug' }) --no-daemon
   if ($LASTEXITCODE -ne 0) { throw 'Gradle build failed' }
 } finally { Pop-Location }
-Write-Host "`nAPK: $android\app\build\outputs\apk\debug\app-debug.apk"
+if ($Play) { Write-Host "`nBundle: $android\app\build\outputs\bundle\release\app-release.aab" }
+else { Write-Host "`nAPK: $android\app\build\outputs\apk\debug\app-debug.apk" }

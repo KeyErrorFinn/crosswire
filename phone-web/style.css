@@ -191,6 +191,7 @@ input:focus { border-color: var(--amber); }
 #code { letter-spacing: .04em; text-transform: uppercase; }
 .foot { margin: 16px 2px 0; font-size: 14px; color: var(--fg-3); }
 .foot strong { color: var(--fg-2); }
+.foot a { display: inline-block; padding: 12px 0; margin: -8px 0; color: var(--fg-2); text-underline-offset: 3px; }
 
 /* live: the stage is a dark display; without a camera the patch bay sits dimly behind the visualiser */
 .stage {

@@ -1,7 +1,8 @@
 # Changing the website
 
-The website is one page, [`site/index.html`](../../site/index.html) with [`site/style.css`](../../site/style.css), published
-at <https://kef-crosswire.com/> by [`pages.yml`](../../.github/workflows/pages.yml).
+The website is one page, [`site/index.html`](../../site/index.html), and the privacy policy,
+[`site/privacy.html`](../../site/privacy.html), with [`site/style.css`](../../site/style.css). It is published at
+<https://kef-crosswire.com/> by [`pages.yml`](../../.github/workflows/pages.yml).
 
 ## Rules
 
@@ -11,6 +12,8 @@ at <https://kef-crosswire.com/> by [`pages.yml`](../../.github/workflows/pages.y
   receiving. Pictures come from `assets/screenshots/`, so they follow that folder's rules about invented names.
 - **It says what is true of the published version.** Describe a new feature when its release is out, not before.
 - **Write the way a person would say it.** No marketing copy.
+- **The privacy policy stays at `/privacy.html`.** Every phone app out there links to that address, and so does Google Play.
+  When something changes what the apps send, store or ask of someone else's server, change the policy and its date too.
 
 ## Trying it
 
