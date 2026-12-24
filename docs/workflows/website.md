@@ -22,7 +22,7 @@ python -m http.server 8000 --directory $env:TEMP\crosswire-site     # http://loc
 The script copies the page, adds the pictures, drawings and fonts it shares with the apps (the list is at its top; add a
 new picture there), and fills in `{{version}}`, `{{exe_url}}` and the like from the newest release on GitHub.
 
-Look at it dark and light, at about 360, 820 and 1360 px, with each of the three choices in the patch panel, and once
+Look at it dark and light, at about 360, 820 and 1360 px, with each of the four choices in the patch panel, and once
 with the keyboard only.
 
 ## Publishing

@@ -3,8 +3,8 @@
 Captures of the PC interface (`ui/`) and the phone page (`phone-web/`) running against a **simulated** session, made
 with a headless browser at a fixed size. No real person, computer, address or camera is in them:
 
-- The computers are called `STUDIO-PC`, `WORK-VM`, `TEST-VM` and "Living room"; addresses are `192.168.0.x`; the PINs
-  and codes are made up. Device and app names in the lists are examples.
+- The computers are called `STUDIO-PC`, `GAMING-PC`, `STREAM-PC`, `WORK-VM`, `TEST-VM` and "Living room"; addresses are
+  `192.168.0.x`; the PINs and codes are made up. Device and app names in the lists are examples.
 - The webcam picture is a drawing made for these screenshots, not a camera.
 - Sound levels, bit rates and delays on the PC are invented numbers in the right shape.
 - The phone screens run against the real PC code on the same machine, with the drawing as the camera; the PC's name is
@@ -13,7 +13,7 @@ with a headless browser at a fixed size. No real person, computer, address or ca
 
 | File | Shows |
 |---|---|
-| `pc-live.png` | A running session on the borrowing side: meters, end-to-end delay per stream, the app using the microphone, the received webcam |
+| `pc-live.png` | A running session on a streaming PC that gets all three streams: meters, end-to-end delay per stream, OBS using the microphone, the received webcam |
 | `pc-mini-desktop.png` | The mini window over another program |
 | `pc-mini.png`, `pc-mini-muted.png` | The mini window with everything on, and with the microphone and webcam muted |
 | `pc-follow.png` | Two VMs connected at once; the one in front has the microphone and webcam |

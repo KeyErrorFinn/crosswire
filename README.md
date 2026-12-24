@@ -11,15 +11,15 @@
 [Contributing](CONTRIBUTING.md) · [Architecture](docs/ARCHITECTURE.md) · [Common contribution guides](docs/workflows/README.md) ·
 [Discussions](https://github.com/KeyErrorFinn/crosswire/discussions)
 
-**Your headphones, microphone and webcam, on whichever PC or virtual machine needs them.** Take a call inside a VM with
-your real headset and webcam. Hear a second PC through the headphones you already have on. Use your Android phone as a
-wireless webcam and microphone.
+**One mic, webcam and headset for both your PCs.** Leave them plugged into your gaming PC, and OBS on the streaming PC sees
+a normal camera and microphone. Use your Android phone as a wireless webcam and mic. Or take a call inside a virtual
+machine with your real headset and webcam.
 
 Crosswire is a free, open-source Windows app with an Android companion. It links your machines directly over your own
 network: no account, no cloud server, and none of your sound or picture goes through the internet.
 
 <p align="center">
-  <a href="assets/screenshots/pc-live.png"><img src="assets/screenshots/pc-live.png" width="860" alt="A running session in a VM: its sound going out, the borrowed microphone and webcam coming in, with level meters, bit rates and the delay of each"></a>
+  <a href="assets/screenshots/pc-live.png"><img src="assets/screenshots/pc-live.png" width="860" alt="Crosswire on a streaming PC: the sound, microphone and webcam of the gaming PC coming in, with the delay of each, and OBS using the microphone"></a>
 </p>
 
 **[Website](https://kef-crosswire.com/)** · **[Download](https://github.com/KeyErrorFinn/crosswire/releases)** ·
@@ -27,6 +27,39 @@ network: no account, no cloud server, and none of your sound or picture goes thr
 [Safety and privacy](#safety-and-privacy) · [Build it yourself](#build-and-run)
 
 ## Highlights
+
+### Stream with two PCs
+
+Your mic and webcam stay plugged into the gaming PC. On the streaming PC, OBS sees them as an ordinary microphone and an
+ordinary camera called "Crosswire Camera".
+
+- **Your game's sound can go too:** everything the gaming PC plays, or just one program.
+- **Or turn the sound around,** and hear the streaming PC through the headset you already have on.
+- **The game's picture isn't sent.** For that you still need a capture card or something similar.
+
+### Your phone as a webcam, microphone or headphones
+
+Scan a QR code and the phone joins in: front or back camera at up to 1080p, a torch, and a photo button that puts a
+full-resolution picture straight on the PC's clipboard. Hold it upright, or sideways for a widescreen picture.
+
+<p align="center">
+  <a href="assets/screenshots/phone-setup.png"><img src="assets/screenshots/phone-setup.png" width="210" alt="The phone app: use this phone as microphone, webcam or headphones"></a>
+  <a href="assets/screenshots/phone-live.png"><img src="assets/screenshots/phone-live.png" width="210" alt="The phone sending its camera, with mute, flip, photo and sound buttons"></a>
+  <a href="assets/screenshots/phone-sound.png"><img src="assets/screenshots/phone-sound.png" width="210" alt="The phone as microphone and headphones, with a sound trace"></a>
+</p>
+<p align="center">
+  <a href="assets/screenshots/pc-phone.png"><img src="assets/screenshots/pc-phone.png" width="640" alt="The phone set-up on the PC, with three steps and a button that shows the QR code"></a>
+</p>
+
+### Three set-ups, one click each
+
+**Lend my devices**, **Borrow devices** or **Use my phone**. PCs on your network appear by themselves, a 6-digit PIN
+pairs them, and every PC you have used is one click away the next time.
+
+<p align="center">
+  <a href="assets/screenshots/pc-home.png"><img src="assets/screenshots/pc-home.png" width="425" alt="The home screen: three set-ups, a switch per stream, saved PCs and PCs found on the network"></a>
+  <a href="assets/screenshots/pc-pairing.png"><img src="assets/screenshots/pc-pairing.png" width="425" alt="Waiting for a PC, with the 6-digit PIN shown"></a>
+</p>
 
 ### The mini window: mute from anywhere
 
@@ -52,33 +85,9 @@ webcam; the others wait with theirs off. Nothing reconnects when you switch.
   <a href="assets/screenshots/pc-follow.png"><img src="assets/screenshots/pc-follow.png" width="860" alt="Two VMs connected at once: the one in front has the microphone and webcam, the other waits"></a>
 </p>
 
-### Three set-ups, one click each
-
-**Lend my devices**, **Borrow devices** or **Use my phone**. PCs on your network appear by themselves, a 6-digit PIN
-pairs them, and every PC you have used is one click away the next time.
-
-<p align="center">
-  <a href="assets/screenshots/pc-home.png"><img src="assets/screenshots/pc-home.png" width="425" alt="The home screen: three set-ups, a switch per stream, saved PCs and PCs found on the network"></a>
-  <a href="assets/screenshots/pc-pairing.png"><img src="assets/screenshots/pc-pairing.png" width="425" alt="Waiting for a PC, with the 6-digit PIN shown"></a>
-</p>
-
-### Your phone as a webcam, microphone or headphones
-
-Scan a QR code and the phone joins in: front or back camera at up to 1080p, a torch, and a photo button that puts a
-full-resolution picture straight on the PC's clipboard.
-
-<p align="center">
-  <a href="assets/screenshots/phone-setup.png"><img src="assets/screenshots/phone-setup.png" width="210" alt="The phone app: use this phone as microphone, webcam or headphones"></a>
-  <a href="assets/screenshots/phone-live.png"><img src="assets/screenshots/phone-live.png" width="210" alt="The phone sending its camera, with mute, flip, photo and sound buttons"></a>
-  <a href="assets/screenshots/phone-sound.png"><img src="assets/screenshots/phone-sound.png" width="210" alt="The phone as microphone and headphones, with a sound trace"></a>
-</p>
-<p align="center">
-  <a href="assets/screenshots/pc-phone.png"><img src="assets/screenshots/pc-phone.png" width="640" alt="The phone set-up on the PC, with three steps and a button that shows the QR code"></a>
-</p>
-
 ### And the details
 
-- **Works in the apps you already use.** Teams, Zoom, browsers and OBS see an ordinary camera called "Crosswire Camera"
+- **Works in the apps you already use.** OBS, Teams, Zoom and browsers see an ordinary camera called "Crosswire Camera"
   and an ordinary microphone.
 - **Built for low delay,** and it shows you the real number for every stream, measured from one end to the other.
 - **Cleans up your microphone** on your own PC: background noise reduction, even volume, and a level test.
@@ -98,11 +107,15 @@ stand-in for the webcam ([how they were made](assets/screenshots/README.md)).
 ## Get started
 
 1. Install Crosswire on both machines ([Install](#install)).
-2. On the VM or PC that needs a headset and webcam, pick **Borrow devices** and press **Start waiting**. It shows a PIN.
+2. On the one that needs your devices, such as the streaming PC or a VM, pick **Borrow devices** and press **Start
+   waiting**. It shows a PIN.
 3. On the PC with the real devices, pick **Lend my devices**, choose the other PC from the list and type the PIN.
 
-In your call, choose **CABLE Output** as the microphone and **Crosswire Camera** as the camera. If the virtual microphone
-is missing, Crosswire shows an **Install VB-CABLE** button.
+In OBS or your call, choose **CABLE Output** as the microphone and **Crosswire Camera** as the camera. If the virtual
+microphone is missing, Crosswire shows an **Install VB-CABLE** button.
+
+To send your game's sound to the streaming PC as well, set **Sound** to **Receive** there and to **Send** on the gaming PC
+before you connect.
 
 For a phone, pick **Use my phone** on the PC, press **Show QR code**, and scan it with the Crosswire app.
 
@@ -113,13 +126,13 @@ For a phone, pick **Use my phone** on the PC, press **Show QR code**, and scan i
 
 A session carries any mix of three **streams** over one pairing. For each one, one side *sends* and the other *plays*:
 
-| Stream | **Lend my devices** (the PC with your real headphones, mic and webcam) | **Borrow devices** (typically a VM) |
+| Stream | **Lend my devices** (the PC with your real headphones, mic and webcam) | **Borrow devices** (a streaming PC, a second PC or a VM) |
 |---|---|---|
-| **Sound** (headphones) | **receive**: play on the headphones | **send**: the VM's system sound (WASAPI loopback, no driver), or just one app's |
+| **Sound** (headphones) | **receive**: play on the headphones | **send**: its system sound (WASAPI loopback, no driver), or just one app's |
 | **Microphone** | **send** the real microphone | **receive**: play into a virtual cable such as VB-CABLE's "CABLE Input" |
 | **Webcam** | **send** (Media Foundation capture, H.264 on the graphics card when it can, 720p or 1080p) | **receive**: shown in the app and as the Windows camera **"Crosswire Camera"** (1080p or 720p) |
 
-Apps in the VM then pick **"CABLE Output"** as their microphone and **"Crosswire Camera"** as their camera. The
+Apps there then pick **"CABLE Output"** as their microphone and **"Crosswire Camera"** as their camera. The
 installer carries VB-Audio's free **VB-CABLE** package unchanged; where it is missing, the app shows an **Install
 VB-CABLE** button that starts VB-Audio's own setup (one Windows permission prompt). VB-CABLE comes from
 [www.vb-cable.com](https://vb-cable.com/) and is donationware: all participations are welcome. The app preselects "CABLE

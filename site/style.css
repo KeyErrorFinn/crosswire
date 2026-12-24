@@ -139,13 +139,18 @@ a:hover { text-decoration-thickness: 2px; }
 .patch:has(#use-pc:checked) :is(.cam, .mic) :is(.flow, .way) { opacity: 0; }
 .patch:has(#use-pc:checked) .obj:is(.cam, .mic) { opacity: .3; }
 
+/* Streaming sends the sound along with the rest, so its lead turns round. */
+.patch:has(#use-stream:checked) .snd { --c: #ec7a3f; }
+.patch:has(#use-stream:checked) .snd .flow { animation-direction: normal; }
+.patch:has(#use-stream:checked) .back, .patch:not(:has(#use-stream:checked)) .there { opacity: 0; }
+
 /* Browsers that can't change a shape from here (Safari) hide the two leads instead. */
 @supports not (d: path("M0 0")) {
   .patch:has(#use-pc:checked) .lead:is(.cam, .mic) { opacity: 0; }
 }
 
 .handset, .on-screen, .names text { opacity: 0; }
-.patch:has(#use-vm:checked) .vm, .patch:has(#use-pc:checked) .pc, .patch:has(#use-phone:checked) :is(.phone, .handset, .picture) { opacity: 1; }
+.patch:has(#use-stream:checked) .stream, .patch:has(#use-vm:checked) .vm, .patch:has(#use-pc:checked) .pc, .patch:has(#use-phone:checked) :is(.phone, .handset, .picture) { opacity: 1; }
 .patch:has(#use-phone:checked) .desk { opacity: 0; }
 
 /* ---------- pictures ---------- */
@@ -188,6 +193,7 @@ a:hover { text-decoration-thickness: 2px; }
 .ways { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 64px; margin-top: 28px; }
 .ways ol { margin: 16px 0 0; padding-left: 1.4em; }
 .ways li { padding-left: .4em; margin-bottom: 10px; }
+.ways p { margin-top: 16px; color: var(--fg-2); }
 .ways li::marker { color: var(--link); font: 700 1.1em var(--head); }
 .files { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 30px; }
 .file {
@@ -239,7 +245,7 @@ footer p { max-width: 78ch; }
   .patch { margin-inline: -8px; padding: 22px 16px 18px; }
   .names text { font-size: 30px; }
   /* Closer, so that there is something to read; a tap opens the whole picture. */
-  .live .shot { aspect-ratio: 910 / 1010; }
+  .live .shot { aspect-ratio: 910 / 945; }
   .live .shot img { width: 194.5%; max-width: none; transform: translate(-1.2%, -10.3%); }
   .mini .shot { aspect-ratio: 1110 / 460; }
   .mini .shot img { width: 212.6%; transform: translate(-53%, -51%); }

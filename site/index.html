@@ -7,20 +7,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Crosswire: your headset, mic and webcam on any PC or VM</title>
-<meta name="description" content="A free, open-source Windows app that sends your headphones, microphone and webcam to a virtual machine or a second PC, or turns your Android phone into a wireless webcam. Everything stays on your own network.">
+<title>Crosswire: one mic, webcam and headset for both your PCs</title>
+<meta name="description" content="A free, open-source Windows app that shares one mic, webcam and headset between two PCs, such as a gaming PC and a streaming PC, or turns your Android phone into a wireless webcam. Everything stays on your own network.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#12110f">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ebe7df">
 <link rel="canonical" href="{{site}}">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Crosswire">
-<meta property="og:description" content="Your headset, mic and webcam, on whichever PC or virtual machine needs them. Free, open source, and nothing leaves your network.">
+<meta property="og:description" content="Share one mic, webcam and headset between your gaming and streaming PCs, or use your phone as a wireless webcam. Free, open source, and nothing leaves your network.">
 <meta property="og:url" content="{{site}}">
 <meta property="og:image" content="{{site}}social-preview.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="The Crosswire app during a call, next to its name">
+<meta property="og:image:alt" content="The Crosswire app on a streaming PC, next to its name">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/barlow-sc-bold.woff2" as="font" type="font/woff2" crossorigin>
@@ -42,10 +42,10 @@
 <main id="main">
 
 <section class="hero wrap">
-  <h1>Your headset, mic and webcam, on whichever PC needs them</h1>
+  <h1>One mic, webcam and headset for both your PCs</h1>
   <div class="intro">
-    <p>Crosswire is a free Windows app that sends your sound, microphone and webcam to a virtual machine or a second PC,
-      straight over your own network. Your Android phone can join in as a wireless webcam and mic.</p>
+    <p>Leave your mic and webcam plugged into your gaming PC, and use them in OBS on the streaming PC. Crosswire is a free
+      Windows app that sends them straight over your own network. Your Android phone can be the webcam and mic too.</p>
     <p class="buttons">
       <a class="btn main" href="{{exe_url}}">Download for Windows</a>
       <a class="btn" href="{{apk_url}}">Get the phone app</a>
@@ -58,14 +58,16 @@
   <div class="patch">
     <fieldset>
       <legend>What do you want to do?</legend>
-      <label class="key"><input type="radio" name="use" id="use-vm" checked>
-        <span><strong>Take a call in a VM</strong> Your real mic and webcam go in. The call comes out of your headphones.</span></label>
-      <label class="key"><input type="radio" name="use" id="use-pc">
-        <span><strong>Hear a second PC</strong> Its sound plays on the headphones you already have on.</span></label>
+      <label class="key"><input type="radio" name="use" id="use-stream" checked>
+        <span><strong>Stream with two PCs</strong> Your mic, webcam and game sound go to the streaming PC, ready for OBS.</span></label>
       <label class="key"><input type="radio" name="use" id="use-phone">
         <span><strong>Use your phone</strong> It becomes a wireless webcam and mic, and can play the PC's sound.</span></label>
+      <label class="key"><input type="radio" name="use" id="use-pc">
+        <span><strong>Hear a second PC</strong> Its sound plays on the headphones you already have on.</span></label>
+      <label class="key"><input type="radio" name="use" id="use-vm">
+        <span><strong>Take a call in a VM</strong> Your real mic and webcam go in. The call comes out of your headphones.</span></label>
     </fieldset>
-    <svg class="leads" viewBox="0 0 640 434" role="img" aria-label="Webcam and microphone leads go from your side to the other device, and a sound lead comes back to your headphones. For a second PC, only the sound lead is plugged in.">
+    <svg class="leads" viewBox="0 0 640 434" role="img" aria-label="Three leads run from your side to the other device. For streaming, the webcam, microphone and sound all go to the streaming PC. With a phone or a VM, the sound comes back to your headphones. For a second PC, only the sound lead is plugged in.">
       <defs>
         <path id="out" d="M-5 5 5-5M-4-5h9v9"/>
         <path id="in" d="M5-5-5 5M4 5h-9v-9"/>
@@ -96,12 +98,21 @@
         <path class="wire" d="M188 322C270 352 320 290 380 220"/>
         <path class="flow" d="M188 322C270 352 320 290 380 220"/>
         <use class="near" href="#plug" x="178" y="322"/><use class="far" href="#plug"/>
-        <g class="way" transform="translate(292 308)"><circle r="16"/><use href="#in"/></g>
+        <g class="way" transform="translate(292 308)"><circle r="16"/><use class="back" href="#in"/><use class="there" href="#out"/></g>
       </g>
       <image class="obj cam" href="art/obj-webcam.svg" x="51" y="54" width="88" height="88"/>
       <image class="obj mic" href="art/obj-mic.svg" x="51" y="166" width="88" height="88"/>
       <image class="obj snd" href="art/obj-headphones.svg" x="51" y="278" width="88" height="88"/>
       <image href="art/dev-pc.svg" x="392" y="78" width="232" height="232"/>
+      <g class="on-screen stream">
+        <rect x="444" y="136" width="128" height="72" rx="4" fill="#222624"/>
+        <rect x="453" y="146" width="74" height="52" rx="3" fill="#566059"/>
+        <path d="M468 198c0-16 9-22 22-22s22 6 22 22z" fill="#2f4353" stroke="#16181a" stroke-width="2.5"/>
+        <circle cx="490" cy="165" r="10.5" fill="#d9a273" stroke="#16181a" stroke-width="2.5"/>
+        <path d="M478 166v-2a12 12 0 0 1 24 0v2" fill="none" stroke="#16181a" stroke-width="3"/>
+        <path d="M541 198v-52M558 198v-52" stroke="#3a3f3c" stroke-width="8" stroke-dasharray="5 3"/>
+        <path d="M541 198v-29M558 198v-37" stroke="#6fa3cc" stroke-width="8" stroke-dasharray="5 3"/>
+      </g>
       <g class="on-screen vm">
         <rect x="444" y="138" width="128" height="68" rx="4" fill="#3a3f3c" stroke="#a9aeaa" stroke-width="2.5"/>
         <path d="M445 153h126" stroke="#a9aeaa" stroke-width="2.5"/>
@@ -114,8 +125,10 @@
         <path d="M491 164v-4a17 17 0 0 1 34 0v4" fill="none" stroke="#16181a" stroke-width="4"/>
       </g>
       <g class="names" text-anchor="middle">
+        <text class="stream" x="95" y="410">Your gaming PC</text>
         <text class="vm pc" x="95" y="410">Your desk</text>
         <text class="phone" x="95" y="427">Your phone</text>
+        <text class="stream" x="508" y="346">Your streaming PC</text>
         <text class="vm" x="508" y="346">Your VM</text>
         <text class="pc" x="508" y="346">Your second PC</text>
         <text class="phone" x="508" y="346">Your PC</text>
@@ -125,33 +138,14 @@
 </section>
 
 <section class="wrap live">
-  <h2>See every stream while it runs</h2>
-  <a class="shot" href="screenshots/pc-live.png"><img src="screenshots/pc-live.png" width="1770" height="1145" alt="Crosswire during a session in a VM: its sound going out, the borrowed microphone and webcam coming in, each with a level meter, bit rate and delay" loading="lazy"></a>
+  <h2>What your streaming PC gets</h2>
+  <a class="shot" href="screenshots/pc-live.png"><img src="screenshots/pc-live.png" width="1770" height="1098" alt="Crosswire on a streaming PC: the sound, microphone and webcam of the gaming PC coming in, each with its bit rate and delay, and OBS using the microphone" loading="lazy"></a>
   <ul class="notes">
-    <li>Teams, Zoom, browsers and OBS see an ordinary camera called "Crosswire Camera" and an ordinary microphone.</li>
-    <li>The delay you see is measured from one end to the other, for each stream.</li>
-    <li>Mute one stream without stopping the rest, or switch to another headset or webcam in the middle of a call.</li>
+    <li>OBS sees an ordinary camera called "Crosswire Camera" and an ordinary microphone. So do Teams, Zoom and browsers.</li>
+    <li>Send everything your gaming PC plays, or just the game. Its picture isn't sent, so that still needs a capture card or
+      something similar.</li>
+    <li>The delay you see is measured from one end to the other. You can mute one stream without stopping the rest.</li>
   </ul>
-</section>
-
-<section class="wrap split">
-  <div>
-    <h2>Several VMs, one headset</h2>
-    <p>Stay connected to more than one VM or remote PC. Click into a VM's window and it gets your microphone and webcam.
-      The others wait with theirs off, and nothing reconnects when you switch.</p>
-    <p>Crosswire finds the windows of Hyper-V, VMware, VirtualBox, Remote Desktop and Citrix by the PC's name. For
-      anything else, you pick the window once.</p>
-  </div>
-  <a class="shot crop" href="screenshots/pc-follow.png"><img src="screenshots/pc-follow.png" width="1770" height="1227" alt="Two VMs connected at once: WORK-VM is in front and has the microphone and webcam, TEST-VM waits" loading="lazy"></a>
-</section>
-
-<section class="wrap mini">
-  <a class="shot" href="screenshots/pc-mini-desktop.png"><img src="screenshots/pc-mini-desktop.png" width="2360" height="940" alt="The mini window floating over another program, with a key for each stream and Stop" loading="lazy"></a>
-  <div>
-    <h2>Mute from anywhere</h2>
-    <p>Minimise Crosswire and a small bar stays on top of your other windows. Muting the webcam really closes it: its light
-      goes out, and the other side sees black.</p>
-  </div>
 </section>
 
 <section class="phone" id="phone">
@@ -167,6 +161,26 @@
     <a class="shot up" href="screenshots/phone-setup.png"><img src="screenshots/phone-setup.png" width="600" height="1290" alt="The phone app before connecting: use this phone as microphone, webcam or headphones" loading="lazy"></a>
     <a class="shot up" href="screenshots/phone-live.png"><img src="screenshots/phone-live.png" width="600" height="1290" alt="The phone held upright while it sends its camera, with mute, flip, photo and sound buttons" loading="lazy"></a>
   </div>
+</section>
+
+<section class="wrap mini">
+  <a class="shot" href="screenshots/pc-mini-desktop.png"><img src="screenshots/pc-mini-desktop.png" width="2360" height="940" alt="The mini window floating over another program, with a key for each stream and Stop" loading="lazy"></a>
+  <div>
+    <h2>Mute from anywhere</h2>
+    <p>Minimise Crosswire and a small bar stays on top of your other windows. Muting the webcam really closes it: its light
+      goes out, and the other side sees black.</p>
+  </div>
+</section>
+
+<section class="wrap split">
+  <div>
+    <h2>Several VMs, one headset</h2>
+    <p>Stay connected to more than one VM or remote PC. Click into a VM's window and it gets your microphone and webcam.
+      The others wait with theirs off, and nothing reconnects when you switch.</p>
+    <p>Crosswire finds the windows of Hyper-V, VMware, VirtualBox, Remote Desktop and Citrix by the PC's name. For
+      anything else, you pick the window once.</p>
+  </div>
+  <a class="shot crop" href="screenshots/pc-follow.png"><img src="screenshots/pc-follow.png" width="1770" height="1227" alt="Two VMs connected at once: WORK-VM is in front and has the microphone and webcam, TEST-VM waits" loading="lazy"></a>
 </section>
 
 <section class="wrap private">
@@ -187,13 +201,16 @@
   <h2>Get started</h2>
   <div class="ways">
     <div>
-      <h3>With a VM or a second PC</h3>
+      <h3>With a second PC or a VM</h3>
       <ol>
         <li>Install Crosswire on both.</li>
-        <li>On the one that needs your devices, pick <b>Borrow devices</b> and press <b>Start waiting</b>. It shows a PIN.</li>
-        <li>On the one with the headset and webcam, pick <b>Lend my devices</b>, choose the other PC and type the PIN.</li>
-        <li>In your call, choose <b>CABLE Output</b> as the microphone and <b>Crosswire Camera</b> as the camera.</li>
+        <li>On the one that needs your devices, such as the streaming PC, pick <b>Borrow devices</b> and press <b>Start
+          waiting</b>. It shows a PIN.</li>
+        <li>On the one with the mic and webcam, pick <b>Lend my devices</b>, choose the other PC and type the PIN.</li>
+        <li>In OBS or your call, choose <b>CABLE Output</b> as the microphone and <b>Crosswire Camera</b> as the camera.</li>
       </ol>
+      <p>To send your game's sound as well, set <b>Sound</b> to <b>Receive</b> on the streaming PC and to <b>Send</b> on the
+        gaming PC before you connect.</p>
     </div>
     <div>
       <h3>With your phone</h3>
@@ -224,9 +241,14 @@
         download is the same file.</p>
     </details>
     <details>
+      <summary>Does it send my game's picture to the streaming PC?</summary>
+      <p>No, only your webcam, microphone and sound. For the game itself you still need a capture card, or a program that sends
+        your screen over the network.</p>
+    </details>
+    <details>
       <summary>What is VB-CABLE, and do I need it?</summary>
-      <p>It's a free virtual microphone by VB-Audio. You need it on a PC that <em>receives</em> a microphone, so that Teams or
-        Zoom has something to listen to. It comes with Crosswire's installer, and the app shows an <b>Install VB-CABLE</b>
+      <p>It's a free virtual microphone by VB-Audio. You need it on a PC that <em>receives</em> a microphone, so that OBS,
+        Teams or Zoom has something to listen to. It comes with Crosswire's installer, and the app shows an <b>Install VB-CABLE</b>
         button when it's missing. It isn't part of Crosswire, and VB-Audio accepts
         <a href="https://vb-cable.com/">donations</a> for it.</p>
     </details>
